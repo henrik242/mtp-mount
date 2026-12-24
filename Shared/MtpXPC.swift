@@ -62,9 +62,10 @@ struct UsbOwner: Codable, Equatable {
     }
 }
 
-/// One open device, as the agent reports it (JSON over XPC).
+/// One Finder location, as the agent reports it (JSON over XPC). Multiple
+/// storage areas on one physical device share a session.
 struct DeviceStatus: Codable, Equatable {
-    /// Stable identifier of the device (see `DeviceKey`); also the identifier
+    /// Identifier of the storage area (see `DeviceKey`); also the identifier
     /// of its File Provider domain.
     var key: String
     var name: String
@@ -106,6 +107,12 @@ enum DeviceKey {
             if !cleaned.isEmpty { return prefix + cleaned }
         }
         return prefix + String(format: "%04x-%04x", vendor, product)
+    }
+
+    /// The separator can't occur in a sanitized serial. Use the MTP ID so
+    /// neither the order of the areas nor their labels affect routing.
+    static func storage(_ id: UInt32, on key: String) -> String {
+        key + String(format: "~%08x", id)
     }
 
     static func isDeviceKey(_ value: String) -> Bool { value.hasPrefix(prefix) }
