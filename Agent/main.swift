@@ -124,6 +124,10 @@ service.onUnsafeClose = {
     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { exit(0) }
 }
 
+// The app's "Release Device" button stops the macOS camera service when it
+// holds a device.
+service.stopCameraService = CameraService.stop
+
 // Pick up changes devices report while connected (e.g. a new photo).
 service.startEventPolling()
 

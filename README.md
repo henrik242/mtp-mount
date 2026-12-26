@@ -55,6 +55,12 @@ within a few seconds.
   and any maker's sync app. If Image Capture or Photos opens when you plug the
   device in, open Image Capture, select the device and set "Connecting this
   device opens" to **No application**. Then reconnect.
+- **"The macOS camera service holds a device"**: the macOS camera service
+  (`ptpcamerad`) can claim a phone before MtpMount does. Click **Release
+  Device** in MtpMount. This stops the service and opens the device. macOS
+  starts the service again by itself, and it leaves the device to MtpMount.
+  To see which process holds a device, run
+  `ioreg -r -c IOUSBHostInterface -l -w0 | grep UsbExclusiveOwner`.
 - **"No device connected"** although it's plugged in: use a data cable (not
   charge-only), unlock the device, choose **File transfer** on a phone, and
   try another port or cable.

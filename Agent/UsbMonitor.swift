@@ -8,7 +8,10 @@ private let log = Logger(subsystem: MtpAgentConfig.logSubsystem, category: "usb"
 /// Watches for USB devices arriving or leaving (IOKit matching notifications)
 /// and calls `onChange`, debounced, so the agent can open a newly attached
 /// device or notice that its device is gone without waiting for a failing
-/// request.
+/// request. New interfaces are watched too: a phone that switches to file
+/// transfer adds its MTP interface after the device itself appears. The
+/// debounce is short, because the macOS camera service (`ptpcamerad`) can
+/// claim the interface first and then keeps it.
 final class UsbMonitor {
     private let queue: DispatchQueue
     private let debounce: TimeInterval
@@ -18,7 +21,7 @@ final class UsbMonitor {
     private var pending: DispatchWorkItem?
 
     init(queue: DispatchQueue = DispatchQueue(label: "no.synth.mtpmount.agent.usb"),
-         debounce: TimeInterval = 1.0,
+         debounce: TimeInterval = 0.2,
          onChange: @escaping () -> Void) {
         self.queue = queue
         self.debounce = debounce
@@ -35,10 +38,13 @@ final class UsbMonitor {
         self.port = port
         IONotificationPortSetDispatchQueue(port, queue)
         let context = Unmanaged.passUnretained(self).toOpaque()
-        for type in [kIOFirstMatchNotification, kIOTerminatedNotification] {
+        let watches = [(kIOFirstMatchNotification, "IOUSBHostDevice"),
+                       (kIOFirstMatchNotification, "IOUSBHostInterface"),
+                       (kIOTerminatedNotification, "IOUSBHostDevice")]
+        for (type, serviceClass) in watches {
             var iterator: io_iterator_t = 0
             let kr = IOServiceAddMatchingNotification(
-                port, type, IOServiceMatching("IOUSBHostDevice"),
+                port, type, IOServiceMatching(serviceClass),
                 { context, iterator in
                     guard let context else { return }
                     let monitor = Unmanaged<UsbMonitor>.fromOpaque(context).takeUnretainedValue()
@@ -47,7 +53,7 @@ final class UsbMonitor {
                 },
                 context, &iterator)
             guard kr == KERN_SUCCESS else {
-                log.error("IOServiceAddMatchingNotification(\(type, privacy: .public)) failed: \(kr)")
+                log.error("IOServiceAddMatchingNotification(\(type, privacy: .public), \(serviceClass, privacy: .public)) failed: \(kr)")
                 continue
             }
             drain(iterator)   // arms the notification; existing devices aren't news

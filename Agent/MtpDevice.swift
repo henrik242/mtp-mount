@@ -5,10 +5,13 @@ import Foundation
 struct MtpError: Error, CustomStringConvertible, Equatable {
     var kind: MtpFailure
     var message: String
+    /// The process holding the device, for `.deviceBusy`, when known.
+    var owner: UsbOwner?
 
-    init(_ kind: MtpFailure, _ message: String) {
+    init(_ kind: MtpFailure, _ message: String, owner: UsbOwner? = nil) {
         self.kind = kind
         self.message = message
+        self.owner = owner
     }
 
     /// Normalize any error into an `MtpError`.

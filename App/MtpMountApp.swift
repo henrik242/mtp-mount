@@ -300,7 +300,9 @@ private struct WarningsView: View {
                     .buttonStyle(.borderedProminent)
             }
         }
-        ProblemNotice(problem: controller.problem)
+        ProblemNotice(problem: controller.problem, releasing: controller.releasing) {
+            Task { await controller.releaseFromCameraService() }
+        }
         if !controller.ignoredDevices.isEmpty {
             if compact {
                 Label("Left to Image Capture: " + controller.ignoredDevices.joined(separator: ", "),
@@ -317,12 +319,21 @@ private struct WarningsView: View {
 
 private struct ProblemNotice: View {
     let problem: AgentProblem
+    let releasing: Bool
+    let release: () -> Void
 
     var body: some View {
         switch problem {
         case .none:
             EmptyView()
-        case .busy(let message):
+        case .busy(let message, let owner) where owner?.isCameraService == true:
+            Notice(symbol: "hand.raised.fill", tint: .orange, title: "The macOS camera service holds a device",
+                   detail: message) {
+                Button(releasing ? "Releasing…" : "Release Device", action: release)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(releasing)
+            }
+        case .busy(let message, _):
             Notice(symbol: "hand.raised.fill", tint: .orange, title: "A device is in use by another app",
                    detail: message.isEmpty
                        ? "Quit Image Capture, Android File Transfer, OpenMTP or the device maker's sync app, then reconnect."

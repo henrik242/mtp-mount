@@ -44,6 +44,36 @@ enum MtpFailure: Int, Codable, CaseIterable {
     var isTransport: Bool { self == .disconnected }
 }
 
+/// The process that holds a device's USB interface for exclusive use, from
+/// the IOKit registry property `UsbExclusiveOwner` ("pid 934, ptpcamerad").
+struct UsbOwner: Codable, Equatable {
+    var pid: Int32
+    var name: String
+
+    /// The macOS camera service (Image Capture's daemon). It can claim an MTP
+    /// phone before the agent does, and then keeps it.
+    static let cameraService = "ptpcamerad"
+
+    var isCameraService: Bool { name == Self.cameraService }
+
+    init(pid: Int32, name: String) {
+        self.pid = pid
+        self.name = name
+    }
+
+    /// Parse a `UsbExclusiveOwner` value; nil if it isn't "pid <n>, <name>".
+    init?(registryValue: String) {
+        let parts = registryValue.split(separator: ",", maxSplits: 1)
+        guard parts.count == 2 else { return nil }
+        let pidPart = parts[0].trimmingCharacters(in: .whitespaces)
+        guard pidPart.hasPrefix("pid "), let pid = Int32(pidPart.dropFirst(4).trimmingCharacters(in: .whitespaces)),
+              pid > 0 else { return nil }
+        let name = parts[1].trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return nil }
+        self.init(pid: pid, name: name)
+    }
+}
+
 /// One open device, as the agent reports it (JSON over XPC).
 struct DeviceStatus: Codable, Equatable {
     /// Stable identifier of the device (see `DeviceKey`); also the identifier
@@ -65,6 +95,8 @@ struct AgentOverview: Codable, Equatable {
     /// Why a device that's attached isn't listed (e.g. `.deviceBusy`), if any.
     var problem: MtpFailure?
     var message: String?
+    /// The process holding a busy device, when the registry names it.
+    var owner: UsbOwner?
     /// Names of attached cameras that were left alone (see `.notFileDevice`).
     var ignoredDevices: [String] = []
     /// The running helper's own version, so the app can spot a stale helper.
@@ -177,6 +209,10 @@ extension NSError {
     /// JSON-encoded `AgentOverview`: the open devices (after checking that
     /// they're alive and opening newly attached ones).
     func overview(reply: @escaping (_ json: Data?) -> Void)
+    /// Stop the macOS camera service when it holds a device (the overview's
+    /// `owner` is `ptpcamerad`), then open the device. Fails with `.deviceBusy`
+    /// if the device is still held afterwards.
+    func releaseFromCameraService(reply: @escaping (_ error: NSError?) -> Void)
     /// JSON-encoded `[MtpEntry]` for the children of `parent` (`rootParent` = top).
     func list(device: String, parent: UInt32, reply: @escaping (_ json: Data?, _ error: NSError?) -> Void)
     /// JSON-encoded `ChangeSet`: what the device reported since journal

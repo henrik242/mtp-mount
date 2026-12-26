@@ -156,6 +156,55 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertEqual(list().error?.mtpFailure, .deviceBusy)
     }
 
+    func testBusyDeviceNamesItsOwner() {
+        bus.busy = [phone.info.location]
+        bus.owners = [phone.info.location: UsbOwner(pid: 4321, name: "OpenMTP")]
+        let o = overview()
+        XCTAssertEqual(o.problem, .deviceBusy)
+        XCTAssertEqual(o.owner, UsbOwner(pid: 4321, name: "OpenMTP"))
+        XCTAssertTrue(o.message?.contains("OpenMTP") == true)
+    }
+
+    private func release() -> NSError? {
+        call { reply in service.releaseFromCameraService { reply($0) } }
+    }
+
+    func testReleaseStopsTheCameraServiceAndOpensTheDevice() {
+        let camerad = UsbOwner(pid: 934, name: "ptpcamerad")
+        bus.busy = [phone.info.location]
+        bus.owners = [phone.info.location: camerad]
+        var stopped: [UsbOwner] = []
+        service.stopCameraService = { [unowned self] owner in
+            stopped.append(owner)
+            self.bus.busy = []
+            return true
+        }
+        XCTAssertEqual(overview().owner, camerad)
+        XCTAssertNil(release())
+        XCTAssertEqual(stopped, [camerad])
+        let o = overview()
+        XCTAssertNil(o.problem)
+        XCTAssertEqual(o.devices.map(\.key), [phone.key])
+    }
+
+    func testReleaseReportsADeviceThatStaysBusy() {
+        bus.busy = [phone.info.location]
+        bus.owners = [phone.info.location: UsbOwner(pid: 934, name: "ptpcamerad")]
+        service.releaseRetryDelay = 0
+        service.stopCameraService = { _ in true }
+        XCTAssertEqual(release()?.mtpFailure, .deviceBusy)
+    }
+
+    func testReleaseLeavesOtherOwnersAlone() {
+        bus.busy = [phone.info.location]
+        bus.owners = [phone.info.location: UsbOwner(pid: 4321, name: "OpenMTP")]
+        var called = false
+        service.stopCameraService = { _ in called = true; return true }
+        XCTAssertNil(release())
+        XCTAssertFalse(called)
+        XCTAssertEqual(overview().problem, .deviceBusy)
+    }
+
     func testCamerasAreLeftAloneUntilDetached() {
         let camera = bus.attach(FakeDevice(name: "Camera X", serial: "CAM1", location: 3))
         bus.cameras = [camera.info.location]

@@ -9,6 +9,8 @@ final class FakeBus: MtpBus {
     private(set) var openCount = 0
     /// Locations whose open fails as "in use by another app".
     var busy: Set<UInt64> = []
+    /// Who holds each busy location, if known.
+    var owners: [UInt64: UsbOwner] = [:]
     /// Locations holding a camera (released at once as "not a file device").
     var cameras: Set<UInt64> = []
 
@@ -33,7 +35,9 @@ final class FakeBus: MtpBus {
         guard let device = attached.first(where: { $0.info == info }) else {
             throw MtpError(.noDevice, "gone")
         }
-        guard !busy.contains(info.location) else { throw MtpError(.deviceBusy, "in use") }
+        guard !busy.contains(info.location) else {
+            throw UsbOpenFailure.busy(owners[info.location])
+        }
         guard !cameras.contains(info.location) else { throw MtpError(.notFileDevice, device.name) }
         device.isOpen = true
         device.alive = true

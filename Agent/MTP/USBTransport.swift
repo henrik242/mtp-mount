@@ -9,7 +9,6 @@ private let log = Logger(subsystem: MtpAgentConfig.logSubsystem, category: "usb"
 /// IOReturn values used below (the IOKit macros aren't visible to Swift).
 private enum IOReturnCode {
     static let success: Int32 = 0
-    static let exclusiveAccess = Int32(bitPattern: 0xE000_02C5)
     static let aborted = Int32(bitPattern: 0xE000_02EB)
     static let timeout = Int32(bitPattern: 0xE000_02D6)
 }
@@ -122,13 +121,9 @@ final class USBTransport: PTPTransport {
             interface = try IOUSBHostInterface(__ioService: service, options: [], queue: ioQueue,
                                                interestHandler: nil)
         } catch {
-            let code = Int32(truncatingIfNeeded: (error as NSError).code)
-            if code == IOReturnCode.exclusiveAccess {
-                throw MtpError(.deviceBusy,
-                    "Found a device but couldn't open it. Another app is probably using it (Image Capture, "
-                    + "Android File Transfer, OpenMTP or the device maker's sync app) — quit that app and try again.")
-            }
-            throw MtpError(.noDevice, "Couldn't open the USB interface: \(error.localizedDescription)")
+            let owner = Self.exclusiveOwner(service)
+            if let owner { log.notice("USB interface held by \(owner.name, privacy: .public) (pid \(owner.pid))") }
+            throw UsbOpenFailure.error(for: error, owner: owner, ownPID: getpid())
         }
 
         var bulkInAddress: Int?, bulkOutAddress: Int?, interruptAddress: Int?
@@ -166,6 +161,19 @@ final class USBTransport: PTPTransport {
         maxPacketSize = max(packet, 64)
         drainStaleInput()
         armEventRead()
+    }
+
+    /// Who holds `service` (or the device above it) for exclusive use, per
+    /// the registry's `UsbExclusiveOwner`.
+    private static func exclusiveOwner(_ service: io_service_t) -> UsbOwner? {
+        for options in [IOOptionBits(0), IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)] {
+            if let value = IORegistryEntrySearchCFProperty(service, kIOServicePlane, "UsbExclusiveOwner" as CFString,
+                                                           kCFAllocatorDefault, options) as? String,
+               let owner = UsbOwner(registryValue: value) {
+                return owner
+            }
+        }
+        return nil
     }
 
     /// Read off whatever an earlier session left unread. Android won't accept

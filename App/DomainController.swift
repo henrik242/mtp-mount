@@ -20,7 +20,8 @@ struct DeviceRow: Identifiable, Equatable {
 enum AgentProblem: Equatable {
     case none
     case agentUnavailable
-    case busy(message: String)
+    /// `owner` is the process that holds the device, when known.
+    case busy(message: String, owner: UsbOwner?)
     case error(message: String)
 }
 
@@ -47,6 +48,8 @@ final class DomainController: ObservableObject {
 
     /// Last result of a troubleshooting action.
     @Published var message: String?
+    /// The agent is stopping the camera service for a busy device.
+    @Published private(set) var releasing = false
 
     /// Something the menu bar icon should badge: setup needed or a device error.
     var needsAttention: Bool {
@@ -220,7 +223,7 @@ final class DomainController: ObservableObject {
             runningAgentVersion = o.agentVersion
             ignoredDevices = o.ignoredDevices
             switch o.problem {
-            case .deviceBusy?: problem = .busy(message: o.message ?? "")
+            case .deviceBusy?: problem = .busy(message: o.message ?? "", owner: o.owner)
             case nil, .noDevice?: problem = .none
             default: problem = .error(message: o.message ?? "Unknown error")
             }
@@ -325,6 +328,19 @@ final class DomainController: ObservableObject {
         await registerAgent(force: true)
         await refresh()
         message = "Reset done."
+    }
+
+    /// Stop the macOS camera service that holds a device, so the agent can
+    /// open it.
+    func releaseFromCameraService() async {
+        guard !releasing else { return }
+        releasing = true
+        defer { releasing = false }
+        if let error = await statusClient.releaseFromCameraService() {
+            log.error("releasing the device failed: \(error.localizedDescription, privacy: .public)")
+            message = "Couldn't release the device: \(error.localizedDescription)"
+        }
+        await refresh()
     }
 
     /// Ask the system to re-enumerate every device so changes show up.

@@ -164,3 +164,44 @@ final class SyncAnchorTests: XCTestCase {
         XCTAssertFalse(anchor.continues(set("x-1", latest: 2)))
     }
 }
+
+final class UsbOpenFailureTests: XCTestCase {
+    func testParsesTheRegistryOwner() {
+        XCTAssertEqual(UsbOwner(registryValue: "pid 934, ptpcamerad"), UsbOwner(pid: 934, name: "ptpcamerad"))
+        XCTAssertEqual(UsbOwner(registryValue: "pid 4557, mtpmount-agent")?.name, "mtpmount-agent")
+        XCTAssertTrue(UsbOwner(registryValue: "pid 934, ptpcamerad")?.isCameraService == true)
+        for bad in ["", "ptpcamerad", "pid x, a", "pid 0, a", "pid 5,", "934, ptpcamerad"] {
+            XCTAssertNil(UsbOwner(registryValue: bad), bad)
+        }
+    }
+
+    /// IOUSBHost's error around the exclusive-access cause.
+    private func wrapped(_ code: Int32) -> NSError {
+        let cause = NSError(domain: "IOUSBHostErrorDomain", code: Int(code),
+                            userInfo: [NSLocalizedDescriptionKey: "Exclusive open of usb object failed."])
+        return NSError(domain: "IOUSBHostErrorDomain", code: Int(Int32(bitPattern: 0xE000_02BC)),
+                       userInfo: [NSLocalizedDescriptionKey: "Failed to create IOUSBHostInterface.",
+                                  NSUnderlyingErrorKey: cause])
+    }
+
+    func testWrappedExclusiveAccessIsBusy() {
+        let e = UsbOpenFailure.error(for: wrapped(UsbOpenFailure.exclusiveAccess), owner: nil, ownPID: 1)
+        XCTAssertEqual(e.kind, .deviceBusy)
+        XCTAssertNil(e.owner)
+    }
+
+    func testOwnerMakesItBusyWhateverTheCode() {
+        let camerad = UsbOwner(pid: 934, name: "ptpcamerad")
+        let e = UsbOpenFailure.error(for: wrapped(-1), owner: camerad, ownPID: 1)
+        XCTAssertEqual(e.kind, .deviceBusy)
+        XCTAssertEqual(e.owner, camerad)
+        XCTAssertTrue(e.message.contains("ptpcamerad"))
+    }
+
+    func testOtherFailuresAreNoDevice() {
+        XCTAssertEqual(UsbOpenFailure.error(for: wrapped(-1), owner: nil, ownPID: 1).kind, .noDevice)
+        let own = UsbOwner(pid: 77, name: "mtpmount-agent")
+        XCTAssertEqual(UsbOpenFailure.error(for: wrapped(-1), owner: own, ownPID: 77).kind, .noDevice,
+                       "the agent's own claim isn't another app")
+    }
+}

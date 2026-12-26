@@ -42,4 +42,19 @@ final class AgentStatusClient {
             }
         }
     }
+
+    /// Ask the agent to stop the macOS camera service that holds a device.
+    /// nil on success.
+    @MainActor
+    func releaseFromCameraService() async -> Error? {
+        let connection = currentConnection()
+        return await withCheckedContinuation { continuation in
+            let proxy = connection.remoteObjectProxyWithErrorHandler { continuation.resume(returning: $0) }
+            guard let agent = proxy as? MtpAgentXPC else {
+                continuation.resume(returning: CocoaError(.xpcConnectionInvalid))
+                return
+            }
+            agent.releaseFromCameraService { continuation.resume(returning: $0) }
+        }
+    }
 }

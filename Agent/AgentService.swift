@@ -49,6 +49,12 @@ final class AgentService: NSObject, MtpAgentXPC {
     /// Called when a device couldn't be released safely; the process should
     /// exit so launchd can start a fresh agent that can open it again.
     var onUnsafeClose: (() -> Void)?
+    /// Stops the macOS camera service holding a device; true once it's gone.
+    /// Unset means it can't be stopped.
+    var stopCameraService: ((UsbOwner) -> Bool)?
+    /// Wait between tries to open a device the camera service let go of.
+    var releaseRetryDelay: TimeInterval = 0.25
+    static let releaseAttempts = 8
 
     enum DeviceChange: Equatable {
         case opened(DeviceStatus)
@@ -392,9 +398,37 @@ final class AgentService: NSObject, MtpAgentXPC {
                 devices: self.devices.values.map(\.status).sorted { $0.name < $1.name },
                 problem: self.problem?.kind,
                 message: self.problem?.message,
+                owner: self.problem?.owner,
                 ignoredDevices: self.ignored.values.sorted(),
                 agentVersion: MtpAgentConfig.bundleVersion)
             reply(try? Self.encode(overview))
+        }
+    }
+
+    func releaseFromCameraService(reply: @escaping (NSError?) -> Void) {
+        queue.async {
+            self.scan(force: true)
+            guard let owner = self.problem?.owner, owner.isCameraService else {
+                reply(nil)   // it doesn't hold a device (any more)
+                return
+            }
+            guard let stop = self.stopCameraService, stop(owner) else {
+                reply(MtpError(.deviceBusy, "Couldn't stop the macOS camera service (ptpcamerad).",
+                               owner: owner).nsError)
+                return
+            }
+            log.notice("stopped \(UsbOwner.cameraService, privacy: .public); opening the device")
+            // The kernel lets go of the interface shortly after the process exits.
+            for attempt in 1...Self.releaseAttempts {
+                self.scan(force: true)
+                if self.problem?.kind != .deviceBusy { break }
+                if attempt < Self.releaseAttempts { Thread.sleep(forTimeInterval: self.releaseRetryDelay) }
+            }
+            if let problem = self.problem, problem.kind == .deviceBusy {
+                reply(problem.nsError)
+            } else {
+                reply(nil)
+            }
         }
     }
 
