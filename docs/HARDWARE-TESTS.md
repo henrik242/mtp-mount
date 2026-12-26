@@ -9,6 +9,15 @@ logs with:
 log stream --predicate 'subsystem == "no.synth.mtpmount"' --level debug
 ```
 
+## Release gate
+
+Before tagging, on the `MtpMount-<version>-<commit>` DMG that the `main` push
+uploads:
+
+- [ ] Install it over the previous release in /Applications, with a phone connected: the phone's location stays in Finder (or comes back within a few seconds) without a click
+- [ ] Unplug and replug the phone: its location appears in Finder
+- [ ] `scripts/unregister-dev-builds.sh` reports nothing outside /Applications, or was run
+
 ## Connect / disconnect
 - [ ] Plug in with the app closed: the location appears in Finder within a few seconds
 - [ ] App window shows "Connected: <device name>"
@@ -20,12 +29,20 @@ log stream --predicate 'subsystem == "no.synth.mtpmount"' --level debug
 - [ ] With `ptpcamerad` running, switch a connected phone from Charging to File transfer: MtpMount opens it (the new MTP interface is noticed without a replug)
 - [ ] After a release, unplug and replug the phone: note whether `ptpcamerad` claims it again, and that Release Device still works if it does
 - [ ] Release Device that fails (the device stays held): the error shows under the button, in the window and in the menu bar
+- [ ] Reset Locations or Reinstall Helper with the phone connected: `ptpcamerad` may take it while the helper restarts; MtpMount releases it by itself and the location comes back
+- [ ] Only the parent device node is held, not the interface: note whether the app offers Release Device, and whether it works
+- [ ] Connect the phone locked, then unlock it: the location appears without a replug
+- [ ] Lock a connected phone: its locations stay in Finder (no storage for a moment is not an unplug)
+- [ ] With the phone held by another app, its Finder location stays (greyed), and comes back to life when the device opens
+- [ ] macOS refuses to add the location (for example, turn the extension off): the app shows "Couldn't show … in Finder" in red, with a button, and the row says "Couldn't add to Finder"
 - [ ] Sleep the Mac with the device attached, wake: first browse works (or recovers on the next try)
 
 ## Changes made on the device
 - [ ] Phone connected and a folder open in Finder: take a photo → it appears in `DCIM/Camera` within a few seconds, without replugging
 - [ ] Delete a file on the phone → it disappears from Finder
 - [ ] Insert or remove an SD card while connected. Check that the card's location appears or disappears and internal storage remains accessible
+- [ ] Upgrade from 0.2.x or 0.3.0 with downloaded files: internal storage keeps its location and offline copies, with no duplicate "<Phone>" location
+- [ ] A device whose first storage is a card (or a card with a lower storage ID than internal storage): note which area gets the bare device name
 - [ ] Devices that send no MTP events: still work; changes show after a reconnect (log says "device events unavailable")
 
 ## Transfers

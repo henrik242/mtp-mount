@@ -4,9 +4,8 @@ on:
   push:
     branches: ["**"]
     tags: ["v*"]
-    # Skip doc-only changes: they can't affect the build. A release tag bumps
-    # version files (project.yml, Info.plist), which aren't ignored, so the
-    # release still runs.
+    # Skip doc-only changes: they can't affect the build. Tag pushes ignore
+    # path filters, so a release always runs.
     paths-ignore:
       - "docs/**"
       - "site/**"
@@ -29,6 +28,10 @@ defaults:
   run:
     shell: bash
 
+env:
+  # Releases come from this compiler: fail on an unexpected Xcode.
+  XCODE_MAJOR: "27"
+
 jobs:
   # Compile check on every push/PR. No secrets, no signing.
   build:
@@ -37,13 +40,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Install tools
-        run: brew install xcodegen
+        run: brew install xcodegen && xcodegen --version
       - name: Toolchain
-        run: |
-          xcodebuild -version && sw_vers
-          # Releases come from this compiler: fail on an unexpected Xcode.
-          XCODE="$(xcodebuild -version)"
-          [[ "${XCODE%%$'\n'*}" == "Xcode 27."* ]] || { echo "::error::Expected Xcode 27"; exit 1; }
+        run: scripts/check-xcode.sh "$XCODE_MAJOR"
       - name: Generate Xcode project
         run: xcodegen generate
       - name: Build (signing disabled)
@@ -81,6 +80,9 @@ jobs:
     name: Launch on macOS 26
     needs: build
     runs-on: macos-26
+    # macOS runners can be scarce. A release doesn't wait on this check
+    # unless it actually fails.
+    timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -111,29 +113,29 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: shellcheck scripts/*.sh
+      # Also runs shellcheck on the run: blocks. xcode-27 is a GitHub label
+      # that actionlint doesn't know yet.
+      - name: actionlint
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12
+          ./actionlint -color -ignore 'label "xcode-27" is unknown'
 
-  # Decide whether the signed job runs, and for what. It needs the signing
-  # secret (so forks and PRs never attempt it), then either a v* tag (a
-  # release) or a push to main (a signed test build, kept as an artifact).
+  # Decide whether the signed job runs. It needs the signing secret (so forks
+  # and PRs never attempt it), then either a v* tag (a release) or a push to
+  # main (a signed test build, kept as an artifact).
   gate:
     name: Gate signed build
     runs-on: ubuntu-latest
     outputs:
       signed: ${{ steps.decide.outputs.signed }}
-      release: ${{ steps.decide.outputs.release }}
     steps:
       - id: decide
         env:
           HAS_CERT: ${{ secrets.DEVELOPER_ID_CERT_P12_BASE64 != '' }}
-          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
-          IS_MAIN_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          WANTED: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         run: |
-          release=false; signed=false
-          if [ "$HAS_CERT" = "true" ]; then
-            [ "$IS_TAG" = "true" ] && release=true
-            { [ "$IS_TAG" = "true" ] || [ "$IS_MAIN_PUSH" = "true" ]; } && signed=true
-          fi
-          echo "release=$release" >> "$GITHUB_OUTPUT"
+          signed=false
+          [ "$HAS_CERT" = "true" ] && [ "$WANTED" = "true" ] && signed=true
           echo "signed=$signed" >> "$GITHUB_OUTPUT"
 
   # Signed + notarized DMG. On a tag it is attached to the GitHub Release; on
@@ -141,20 +143,23 @@ jobs:
   release:
     name: Signed notarized DMG
     needs: [build, smoke, shellcheck, gate]
-    if: needs.gate.outputs.signed == 'true'
+    # A smoke run that never got a runner (cancelled, timed out) doesn't block
+    # a release; a smoke run that failed does.
+    if: >-
+      !cancelled() && needs.gate.outputs.signed == 'true'
+      && needs.build.result == 'success' && needs.shellcheck.result == 'success'
+      && needs.smoke.result != 'failure'
     runs-on: xcode-27
     permissions:
       contents: write # create/attach release assets
+    env:
+      RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@v7
       - name: Toolchain
-        run: |
-          xcodebuild -version && sw_vers
-          # Releases come from this compiler: fail on an unexpected Xcode.
-          XCODE="$(xcodebuild -version)"
-          [[ "${XCODE%%$'\n'*}" == "Xcode 27."* ]] || { echo "::error::Expected Xcode 27"; exit 1; }
+        run: scripts/check-xcode.sh "$XCODE_MAJOR"
       - name: Install tools
-        run: brew install xcodegen
+        run: brew install xcodegen && xcodegen --version
 
       - name: Import certificate to a temporary keychain
         env:
@@ -201,18 +206,18 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      # A tag builds its own version. A main build adds the commit, so each
-      # one has its own version and the app replaces a running older helper.
+      # A tag builds its own version, which must match project.yml. A main
+      # build adds the commit, so each one has its own version and the app
+      # replaces a running older helper.
       - name: Version
-        env:
-          RELEASE: ${{ needs.gate.outputs.release }}
         run: |
           set -euo pipefail
+          BASE="$(awk -F'"' '/MARKETING_VERSION:/ {print $2}' project.yml)"
+          [ -n "$BASE" ] || { echo "::error::No MARKETING_VERSION in project.yml"; exit 1; }
           if [ "$RELEASE" = "true" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
+            [ "$VERSION" = "$BASE" ] || { echo "::error::Tag $VERSION but project.yml has $BASE"; exit 1; }
           else
-            BASE="$(awk -F'"' '/MARKETING_VERSION:/ {print $2}' project.yml)"
-            [ -n "$BASE" ] || { echo "::error::No MARKETING_VERSION in project.yml"; exit 1; }
             VERSION="$BASE-${GITHUB_SHA::7}"
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
@@ -234,22 +239,25 @@ jobs:
           set -euo pipefail
           APP="build-release/Build/Products/Release/MtpMount.app"
           ./scripts/bundle-and-sign.sh "$APP" --timestamp
+          ./scripts/check-entitlements.sh "$APP"
           ./scripts/make-dmg.sh "$APP" "dist/MtpMount-$VERSION.dmg" --notarize
+          # For the Homebrew cask (scripts/bump-cask.sh).
+          (cd dist && shasum -a 256 "MtpMount-$VERSION.dmg" > "MtpMount-$VERSION.dmg.sha256")
 
       - name: Upload DMG artifact
         uses: actions/upload-artifact@v7
         with:
           name: MtpMount-${{ env.VERSION }}
           path: dist/*.dmg
-          retention-days: ${{ needs.gate.outputs.release == 'true' && 90 || 14 }}
+          retention-days: ${{ env.RELEASE == 'true' && 90 || 14 }}
 
       - name: Attach DMG to the release
-        if: needs.gate.outputs.release == 'true'
+        if: env.RELEASE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.dmg --generate-notes \
-            || gh release upload "$GITHUB_REF_NAME" dist/*.dmg --clobber
+          gh release create "$GITHUB_REF_NAME" dist/* --generate-notes \
+            || gh release upload "$GITHUB_REF_NAME" dist/* --clobber
 
       - name: Clean up secrets
         if: always()

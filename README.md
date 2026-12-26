@@ -61,10 +61,12 @@ within a few seconds.
   device opens" to **No application**. Then reconnect.
 - **"The macOS camera service is using a device"**: the macOS camera service
   (`ptpcamerad`) can claim a phone before MtpMount does. Click **Release
-  Device** in MtpMount. This stops the service and opens the device. macOS
-  starts the service again by itself, and it usually leaves the device alone
-  after that. If the device is still held, disconnect it and connect it again.
-  To see which process holds a device, run
+  Device** in MtpMount. This stops the service and opens the device. It also
+  stops imports in Photos and Image Capture. macOS starts the service again
+  by itself, and it usually leaves the device alone after that. If the device
+  is still held, disconnect it and connect it again. When the service takes a
+  device while the helper restarts (after an update or a Reset), MtpMount
+  releases it by itself. To see which process holds a device, run
   `ioreg -r -c IOUSBHostInterface -l -w0 | grep UsbExclusiveOwner`.
 - **"No device connected"** although it's plugged in: use a data cable (not
   charge-only), unlock the device, choose **File transfer** on a phone, and
@@ -72,6 +74,14 @@ within a few seconds.
 - **The device doesn't appear in Finder**: check MtpMount is allowed in Finder
   (Install step 3),
   open MtpMount with the device attached, then try **Troubleshooting → Reset**.
+- **"Couldn't show the device in Finder"**: MtpMount opened the device, but
+  macOS refused to add its location. Check that MtpMount is in Applications
+  and allowed under System Settings > General > Login Items & Extensions,
+  then try **Troubleshooting → Reset Locations**.
+- **Reporting a problem**: run `scripts/diagnose.sh` from a clone of this
+  repository. It writes a text file to your Desktop with versions, the
+  helper's state, USB owners and recent log lines. Check it, then attach it
+  to the issue.
 - **"The MtpMount helper isn't running"**: **Troubleshooting → Reinstall helper**.
 - **Finder shows stale contents**: **Troubleshooting → Refresh Finder**.
 
@@ -139,9 +149,14 @@ open /Applications/MtpMount.app
 
 Then allow MtpMount in Finder as in [Install](#install).
 
+Every build registers its Finder extension with macOS, and a stray copy (in
+`build/`, a scratch folder or a mounted DMG) can stop Finder from using the
+installed one. After local builds and test runs, run
+`scripts/unregister-dev-builds.sh`.
+
 ## Packaging & notarization
 
-Both scripts under `scripts/` are configured by environment variables and
+The packaging scripts under `scripts/` are configured by environment variables and
 auto-detect the Developer ID identity.
 
 - `scripts/bundle-and-sign.sh <app> [--timestamp]` ships the license and
@@ -163,7 +178,7 @@ APP=build-release/Build/Products/Release/MtpMount.app
 scripts/bundle-and-sign.sh "$APP" --timestamp
 
 export NOTARY_KEY=/path/to/AuthKey_XXXX.p8 NOTARY_KEY_ID=XXXX NOTARY_ISSUER=<uuid>
-scripts/make-dmg.sh "$APP" dist/MtpMount-0.3.2.dmg --notarize
+scripts/make-dmg.sh "$APP" dist/MtpMount-x.y.z.dmg --notarize
 ```
 
 The result passes `spctl -a -t open --context context:primary-signature`.
@@ -178,12 +193,27 @@ if its Xcode isn't 27:
 - **smoke**: launches that build on `macos-26`, an older OS, and fails if it
   crashes. Its artifact, `MtpMount-unsigned-smoke`, is ad-hoc signed and can't
   reach its helper or load its Finder extension: don't install it.
-- **release**: builds Release, runs both scripts, and makes a signed,
-  notarized, stapled DMG. On a `v*` tag it attaches the DMG to the GitHub
-  Release. On a push to `main` it keeps the DMG as an artifact,
+- **release**: builds Release, runs both scripts, checks that the app and
+  the extension share the document group (`scripts/check-entitlements.sh`),
+  and makes a signed, notarized, stapled DMG. On a `v*` tag it attaches the
+  DMG and its `.sha256` to the GitHub Release; the tag must match
+  `MARKETING_VERSION`. On a push to `main` it keeps the DMG as an artifact,
   `MtpMount-<version>-<commit>`, for 14 days, so you can test a build without
   a release. It runs only when the signing secrets are present and imports
-  them into a temporary keychain that is deleted afterward.
+  them into a temporary keychain that is deleted afterward. A smoke job that
+  never got a runner doesn't block it; a failed one does.
+- **shellcheck**: runs shellcheck on `scripts/` and actionlint on the
+  workflows.
+
+To release:
+
+1. Set `MARKETING_VERSION` in `project.yml` and commit.
+2. Push, and test the signed `main` artifact on a real device
+   (see `docs/HARDWARE-TESTS.md`).
+3. Tag `v<version>` and push the tag.
+4. When the release is out, run
+   `scripts/bump-cask.sh <version> <path to the homebrew-brew clone>`, and
+   commit and push the cask.
 
 | Secret | What |
 | --- | --- |
