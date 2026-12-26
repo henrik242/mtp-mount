@@ -12,8 +12,9 @@ enum FP {
         NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier(rawValue: key), displayName: name)
     }
 
-    /// The location key used to route requests to the device and storage area.
-    static func deviceKey(of domain: NSFileProviderDomain) -> String? {
+    /// The location key (see `DeviceKey`) that routes requests to the device
+    /// and storage area.
+    static func locationKey(of domain: NSFileProviderDomain) -> String? {
         DeviceKey.isDeviceKey(domain.identifier.rawValue) ? domain.identifier.rawValue : nil
     }
 

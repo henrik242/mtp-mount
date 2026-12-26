@@ -128,7 +128,7 @@ private struct MenuBarLabel: View {
         Image(systemName: controller.needsAttention ? "cable.connector.slash" : "cable.connector")
             .accessibilityLabel(controller.needsAttention
                 ? "MtpMount: attention needed"
-                : "MtpMount: \(connected) location\(connected == 1 ? "" : "s") connected")
+                : "MtpMount: \(connected) Finder location\(connected == 1 ? "" : "s") connected")
             .task {
                 while !Task.isCancelled {
                     await controller.refresh()
@@ -300,10 +300,8 @@ private struct WarningsView: View {
                     .buttonStyle(.borderedProminent)
             }
         }
-        ProblemNotice(problem: controller.problem, compact: compact, releasing: controller.releasing,
-                      releaseError: controller.releaseError) {
-            Task { await controller.releaseFromCameraService() }
-        }
+        ProblemNotice(compact: compact)
+        FinderFailureNotice(compact: compact)
         if !controller.ignoredDevices.isEmpty {
             if compact {
                 Label("Left to Image Capture: " + controller.ignoredDevices.joined(separator: ", "),
@@ -319,14 +317,11 @@ private struct WarningsView: View {
 }
 
 private struct ProblemNotice: View {
-    let problem: AgentProblem
+    @EnvironmentObject var controller: DomainController
     let compact: Bool
-    let releasing: Bool
-    let releaseError: String?
-    let release: () -> Void
 
     var body: some View {
-        switch problem {
+        switch controller.problem {
         case .none:
             EmptyView()
         case .busy(_, let owner) where owner?.isCameraService == true:
@@ -334,12 +329,15 @@ private struct ProblemNotice: View {
             Notice(symbol: "hand.raised.fill", tint: .orange, title: "The macOS camera service is using a device",
                    detail: compact
                        ? "macOS took the device before MtpMount could."
-                       : "The macOS camera service (ptpcamerad) took the device before MtpMount could. "
-                         + "Release it to connect. macOS starts the service again by itself.") {
-                Button(releasing ? "Releasing…" : "Release Device", action: release)
+                       : "The macOS camera service (\(UsbOwner.cameraService)) took the device before MtpMount "
+                         + "could. Release it to connect. This stops imports in Photos and Image Capture. "
+                         + "macOS starts the service again by itself.") {
+                Button(controller.releasing ? "Releasing…" : "Release Device") {
+                    Task { await controller.releaseFromCameraService() }
+                }
                     .buttonStyle(.borderedProminent)
-                    .disabled(releasing)
-                if let releaseError {
+                    .disabled(controller.releasing)
+                if let releaseError = controller.releaseError {
                     Text(releaseError).font(.callout).foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -353,7 +351,33 @@ private struct ProblemNotice: View {
             Notice(symbol: "exclamationmark.octagon.fill", tint: .red, title: "The MtpMount helper isn't running",
                    detail: "Open Settings (⌘,) and choose “Reinstall Helper”.")
         case .error(let message):
-            Notice(symbol: "exclamationmark.triangle.fill", tint: .red, title: "Device error", detail: message)
+            Notice(symbol: "exclamationmark.triangle.fill", tint: .red, title: "Couldn't open a device", detail: message)
+        }
+    }
+}
+
+/// macOS refused to add an open device to Finder.
+private struct FinderFailureNotice: View {
+    @EnvironmentObject var controller: DomainController
+    @Environment(\.openSettings) private var openSettings
+    let compact: Bool
+
+    var body: some View {
+        if let failure = controller.finderFailure {
+            let fix = failure.extensionMissing
+                ? "Make sure MtpMount is in Applications and allowed in System Settings > General > "
+                  + "Login Items & Extensions."
+                : "Open Troubleshooting and click Reset Locations. If that doesn't help, click Reinstall Helper."
+            Notice(symbol: "exclamationmark.triangle.fill", tint: .red,
+                   title: "Couldn't show “\(failure.name)” in Finder",
+                   detail: compact ? "macOS refused to add it to Finder."
+                                   : "MtpMount opened the device, but macOS refused to add it to Finder. " + fix) {
+                if failure.extensionMissing {
+                    Button("Open System Settings") { controller.openExtensionSettings() }
+                } else {
+                    Button("Troubleshooting…") { openSettings(); NSApp.activate() }
+                }
+            }
         }
     }
 }
@@ -370,21 +394,32 @@ private struct DeviceRowView: View {
                 .foregroundStyle(row.connected ? Color.accentColor : Color.secondary)
                 .font(compact ? .body : .title3)
                 .accessibilityHidden(true)
+            // Read as one element; the button stays separate.
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.name).fontWeight(.medium)
                     .fixedSize(horizontal: false, vertical: true)
-                if !compact {
-                    Text(row.connected ? "Connected" : "Not connected")
-                        .font(.callout).foregroundStyle(.secondary)
+                if !compact || row.state == .finderRefused {
+                    Text(status)
+                        .font(.callout)
+                        .foregroundStyle(row.state == .finderRefused ? Color.red : Color.secondary)
                 }
             }
+            .accessibilityElement(children: .combine)
             Spacer()
             Button("Show in Finder") { Task { await controller.showInFinder(row) } }
                 .controlSize(compact ? .small : .regular)
                 .disabled(!row.connected)
                 .accessibilityLabel("Show \(row.name) in Finder")
         }
-        .accessibilityElement(children: .combine)
+    }
+
+    private var status: String {
+        switch row.state {
+        case .connected: "Connected"
+        case .notConnected: "Not connected"
+        case .addingToFinder: "Adding to Finder…"
+        case .finderRefused: "Couldn't add to Finder"
+        }
     }
 }
 

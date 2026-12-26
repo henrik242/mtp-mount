@@ -7,21 +7,30 @@ private let log = Logger(subsystem: MtpAgentConfig.logSubsystem, category: "app"
 
 /// A storage location as the window shows it.
 struct DeviceRow: Identifiable, Equatable {
+    enum State: Equatable {
+        case connected
+        case notConnected
+        /// Open in the helper, not yet in Finder.
+        case addingToFinder
+        /// Open in the helper, but macOS refused to add it to Finder.
+        case finderRefused
+    }
+
     var id: String { key }
     let key: String
     let name: String
-    let connected: Bool
+    let state: State
     /// The user hasn't enabled this location in System Settings yet.
     let needsEnabling: Bool
+
+    var connected: Bool { state == .connected }
 }
 
-/// What's wrong when no device can be shown, if anything.
-enum AgentProblem: Equatable {
-    case none
-    case agentUnavailable
-    /// `owner` is the process that holds the device, when known.
-    case busy(message: String, owner: UsbOwner?)
-    case error(message: String)
+/// macOS refused to add a location to Finder.
+struct FinderFailure: Equatable {
+    let name: String
+    /// `NSFileProviderError.providerNotFound`: macOS doesn't see the extension.
+    let extensionMissing: Bool
 }
 
 /// Installs the helper agent, keeps one File Provider domain per storage area, and
@@ -51,11 +60,18 @@ final class DomainController: ObservableObject {
     @Published private(set) var releasing = false
     /// Why the last Release Device failed, while the device is still held.
     @Published private(set) var releaseError: String?
+    /// A location macOS refused to add to Finder, while it stays refused.
+    @Published private(set) var finderFailure: FinderFailure?
 
     /// Something the menu bar icon should badge: setup needed or a device error.
     var needsAttention: Bool {
-        problem != .none || rows.contains(where: \.needsEnabling) || !isInApplicationsFolder
+        problem != .none || finderFailure != nil || rows.contains(where: \.needsEnabling) || !isInApplicationsFolder
     }
+
+    /// When adding each location last failed. Adds are retried after
+    /// `addRetryInterval`, not on every refresh.
+    private var addFailures: [String: Date] = [:]
+    private static let addRetryInterval: TimeInterval = 30
 
     private let statusClient = AgentStatusClient()
     /// Session per device last time we looked, to signal domains on changes.
@@ -200,11 +216,22 @@ final class DomainController: ObservableObject {
         refreshing = true
         defer { refreshing = false }
         let overview = await statusClient.overview()
-        var domains = (try? await NSFileProviderManager.domains()) ?? []
+        var domains: [NSFileProviderDomain]
+        do {
+            domains = try await NSFileProviderManager.domains()
+        } catch {
+            // Without the list, adding would duplicate and removing would guess.
+            log.error("listing Finder locations failed: \(Self.describe(error), privacy: .public)")
+            return
+        }
 
         for stale in domains where FP.legacyDomainIdentifiers.contains(stale.identifier.rawValue) {
             log.info("removing old domain \(stale.identifier.rawValue, privacy: .public)")
-            try? await NSFileProviderManager.remove(stale)
+            do {
+                try await NSFileProviderManager.remove(stale)
+            } catch {
+                log.error("removing old domain failed: \(Self.describe(error), privacy: .public)")
+            }
         }
         domains.removeAll { FP.legacyDomainIdentifiers.contains($0.identifier.rawValue) }
 
@@ -222,11 +249,7 @@ final class DomainController: ObservableObject {
             agentResponsive = true
             runningAgentVersion = o.agentVersion
             ignoredDevices = o.ignoredDevices
-            switch o.problem {
-            case .deviceBusy?: problem = .busy(message: o.message ?? "", owner: o.owner)
-            case nil, .noDevice?: problem = .none
-            default: problem = .error(message: o.message ?? "Unknown error")
-            }
+            problem = AgentProblem(o)
             if o.owner?.isCameraService != true { releaseError = nil }
         }
 
@@ -238,32 +261,52 @@ final class DomainController: ObservableObject {
             staleHelperHandled = true
             log.info("helper is version \(runningAgentVersion, privacy: .public) but app is \(MtpAgentConfig.bundleVersion, privacy: .public); reinstalling the helper")
             await registerAgent(force: true)
+            // Ask the new helper soon; the old one's answer is stale.
+            Task { try? await Task.sleep(for: .seconds(1)); await refresh() }
             return
         }
 
+        var failure: FinderFailure?
         for device in attached where !domains.contains(where: { $0.identifier.rawValue == device.key }) {
+            if let failed = addFailures[device.key], Date().timeIntervalSince(failed) < Self.addRetryInterval {
+                failure = failure ?? finderFailure
+                continue
+            }
             do {
-                log.info("adding domain for \(device.name, privacy: .public)")
+                log.info("adding domain \(device.key, privacy: .public) for \(device.name, privacy: .public)")
                 let domain = FP.domain(forDevice: device.key, name: device.name)
                 try await NSFileProviderManager.add(domain)
                 domains.append(domain)
+                addFailures[device.key] = nil
             } catch {
-                message = "Couldn't add “\(device.name)” to Finder: \(error.localizedDescription)"
+                log.error("adding domain \(device.key, privacy: .public) failed: \(Self.describe(error), privacy: .public)")
+                addFailures[device.key] = Date()
+                let ns = error as NSError
+                failure = FinderFailure(name: device.name,
+                                        extensionMissing: ns.domain == NSFileProviderErrorDomain
+                                            && ns.code == NSFileProviderError.providerNotFound.rawValue)
             }
         }
+        let attachedKeys = Set(attached.map(\.key))
+        addFailures = addFailures.filter { attachedKeys.contains($0.key) }
+        finderFailure = failure
 
         // A disconnected device's location is removed (the agent does this in
         // real time; this reconciles the case where it was unplugged while the
         // app was closed, or the helper's own removal was refused). Only when
         // the helper answered -- an unavailable helper doesn't mean every
-        // device is gone.
-        if agentResponsive {
-            let attachedKeys = Set(attached.map(\.key))
-            for domain in domains where FP.deviceKey(of: domain) != nil && !attachedKeys.contains(domain.identifier.rawValue) {
+        // device is gone -- and no device is busy: a busy device is still
+        // plugged in, but the helper can't name it until it opens it.
+        if agentResponsive && !problem.keepsLocations {
+            for domain in domains where FP.locationKey(of: domain) != nil && !attachedKeys.contains(domain.identifier.rawValue) {
                 log.info("removing location for detached device \(domain.identifier.rawValue, privacy: .public)")
-                try? await NSFileProviderManager.remove(domain)
+                do {
+                    try await NSFileProviderManager.remove(domain)
+                } catch {
+                    log.error("removing \(domain.identifier.rawValue, privacy: .public) failed: \(Self.describe(error), privacy: .public)")
+                }
             }
-            domains.removeAll { FP.deviceKey(of: $0) != nil && !attachedKeys.contains($0.identifier.rawValue) }
+            domains.removeAll { FP.locationKey(of: $0) != nil && !attachedKeys.contains($0.identifier.rawValue) }
         }
 
         // Signal domains whose device session changed (attached, replugged,
@@ -277,19 +320,25 @@ final class DomainController: ObservableObject {
         lastSessions = sessions
 
         let locations = domains.compactMap { domain in
-            FP.deviceKey(of: domain).map {
+            FP.locationKey(of: domain).map {
                 EnableOnboarding.Location(key: $0, connected: sessions[$0] != nil,
                                           userEnabled: domain.userEnabled)
             }
         }
         let onboard = onboarding.update(locations, now: Date())
-        rows = domains.compactMap { domain -> DeviceRow? in
-            guard let key = FP.deviceKey(of: domain) else { return nil }
+        let inFinder = domains.compactMap { domain -> DeviceRow? in
+            guard let key = FP.locationKey(of: domain) else { return nil }
             return DeviceRow(key: key,
                              name: attached.first { $0.key == key }?.name ?? domain.displayName,
-                             connected: sessions[key] != nil,
+                             state: sessions[key] != nil ? .connected : .notConnected,
                              needsEnabling: onboard.needsEnabling.contains(key))
-        }.sorted { ($0.connected ? 0 : 1, $0.name) < ($1.connected ? 0 : 1, $1.name) }
+        }
+        let keys = Set(inFinder.map(\.key))
+        let notInFinder = attached.filter { !keys.contains($0.key) }.map {
+            DeviceRow(key: $0.key, name: $0.name,
+                      state: addFailures[$0.key] != nil ? .finderRefused : .addingToFinder, needsEnabling: false)
+        }
+        rows = (inFinder + notInFinder).sorted { ($0.connected ? 0 : 1, $0.name) < ($1.connected ? 0 : 1, $1.name) }
         checked = true
 
         if !extensionEnabledOnce, locations.contains(where: \.userEnabled) {
@@ -305,6 +354,16 @@ final class DomainController: ObservableObject {
     }
 
     func requestWindow() { windowRequests += 1 }
+
+    /// An error with its domain, code and cause, for the log.
+    private nonisolated static func describe(_ error: Error) -> String {
+        let ns = error as NSError
+        var text = "\(ns.domain) \(ns.code): \(ns.localizedDescription)"
+        if let cause = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+            text += " (cause: \(cause.domain) \(cause.code))"
+        }
+        return text
+    }
 
     /// After a background launch: true if the user still has to enable the
     /// extension for an attached device, so the app should stay and guide them.
@@ -326,6 +385,7 @@ final class DomainController: ObservableObject {
             log.error("removeAllDomains failed: \(error.localizedDescription, privacy: .public)")
         }
         lastSessions = [:]
+        addFailures = [:]
         await registerAgent(force: true)
         await refresh()
         message = "Reset done."

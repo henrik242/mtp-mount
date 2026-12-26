@@ -97,6 +97,7 @@ targets:
     platform: macOS
     sources:
       - Tests
+      - App/AgentProblem.swift
       - Shared/MtpXPC.swift
       - Shared/Ids.swift
       - Agent/MtpDevice.swift
