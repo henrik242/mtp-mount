@@ -20,7 +20,7 @@ struct MtpEntry: Codable, Equatable {
 enum MtpFailure: Int, Codable, CaseIterable {
     /// No MTP device on USB.
     case noDevice = 1
-    /// A device is there but couldn't be opened — usually another app
+    /// A device is there but couldn't be opened, usually because another app
     /// (Image Capture, Android File Transfer, a vendor sync app) holds it, or
     /// a phone is locked / not in file-transfer mode.
     case deviceBusy
@@ -96,7 +96,7 @@ struct AgentOverview: Codable, Equatable {
 
 /// Stable per-device identifiers: the USB serial number when the device has
 /// one, otherwise vendor/product id (so two identical serial-less devices
-/// would share a location — rare for MTP devices).
+/// would share a location, which is rare for MTP devices).
 enum DeviceKey {
     static let prefix = "mtp-"
 

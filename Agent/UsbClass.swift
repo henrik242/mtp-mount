@@ -13,7 +13,7 @@ private let log = Logger(subsystem: MtpAgentConfig.logSubsystem, category: "usb"
 /// plain Still Image interface in "Photos"/PTP mode. So the distinction we need
 /// is: does the device advertise MTP anywhere (an "MTP" interface, or a known
 /// MTP vendor)? If not, and it only presents Still Image, it's a camera (or a
-/// phone in PTP mode) that macOS's Image Capture should own — we can't
+/// phone in PTP mode) that macOS's Image Capture should own; we can't
 /// usefully open it as a file device, and claiming it only keeps Photos and
 /// Image Capture from it.
 enum UsbClass {

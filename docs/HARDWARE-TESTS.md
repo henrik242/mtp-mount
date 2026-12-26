@@ -1,8 +1,8 @@
 # Manual hardware test checklist
 
 Run on a signed build installed in /Applications with the extension enabled,
-against real MTP devices — at least an Android phone and one non-phone device
-(GPS, camera, player) — and, where noted, two at once. Watch the
+against real MTP devices: at least an Android phone and one non-phone device
+(GPS, camera, player), and two at once where noted. Watch the
 logs with:
 
 ```sh

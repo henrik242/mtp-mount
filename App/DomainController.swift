@@ -104,10 +104,10 @@ final class DomainController: ObservableObject {
     /// Install the helper as a launchd agent the classic way: write a per-user
     /// LaunchAgent plist and bootstrap it. launchd starts it on demand via its
     /// mach service. (SMAppService's BTM path refuses a non-sandboxed helper
-    /// here, so we drive launchd directly — the app is non-sandboxed.)
+    /// here, so we drive launchd directly: the app is non-sandboxed.)
     ///
     /// Idempotent: if the installed plist already points at this app's helper
-    /// and the job is loaded, nothing happens — so a running agent (and any
+    /// and the job is loaded, nothing happens, so a running agent (and any
     /// transfer in flight) is left alone. `force` reinstalls unconditionally.
     func registerAgent(force: Bool = false) async {
         let data: Data

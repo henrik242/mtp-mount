@@ -41,8 +41,8 @@ Platform decision: Apple Silicon only, macOS 14+, latest Xcode (no Intel support
 - [x] Scripts: `.appex` lookup can't silently exit under `pipefail`; libusb resolved robustly; `make-dmg.sh` parses flags properly, uses `ditto`, fails on Gatekeeper rejection when notarizing
 - [x] Provisioning profiles installed where current Xcode looks for them
 - [x] Multiple storage areas (including SD cards) appear as separate Finder locations sharing one MTP session. Hardware checks are in `HARDWARE-TESTS.md`
-- [ ] *deferred* — copy+delete fallback for devices without MoveObject (File Provider requires the identifier to stay stable across `modifyItem`, which a re-upload can't do)
-- [ ] *won't fix* — `SMAppService` instead of a hand-written LaunchAgent: the README records that BTM refuses the non-sandboxed helper; relocation is handled instead
+- [ ] *deferred*: copy+delete fallback for devices without MoveObject (File Provider requires the identifier to stay stable across `modifyItem`, which a re-upload can't do)
+- [ ] *won't fix*: `SMAppService` instead of a hand-written LaunchAgent: the README records that BTM refuses the non-sandboxed helper; relocation is handled instead
 
 ## Low / cleanup
 - [x] Root item is not deletable/renamable/movable
@@ -53,9 +53,9 @@ Platform decision: Apple Silicon only, macOS 14+, latest Xcode (no Intel support
 - [x] Agent boilerplate collapsed into one helper
 - [x] Hard-coded "Garmin Edge" root name uses `FP.domainDisplayName`; team ID / subsystem in one place
 - [x] Force-unwraps of `error!` removed
-- [ ] *deferred* — pin GitHub Actions by SHA
-- [ ] *deferred* — localization (`.xcstrings`)
-- [ ] *won't fix (needs hardware)* — libmtp timestamp timezone interpretation
+- [ ] *deferred*: pin GitHub Actions by SHA
+- [ ] *deferred*: localization (`.xcstrings`)
+- [ ] *won't fix (needs hardware)*: libmtp timestamp timezone interpretation
 
 ## UX
 - [x] App shows device state (connected / no device / in use by another app / agent not running) with a next step
@@ -81,7 +81,7 @@ Platform decision: Apple Silicon only, macOS 14+, latest Xcode (no Intel support
 
 ## Native MTP (libmtp removed)
 - [x] App licensed GPL-2.0-or-later
-- [x] Native PTP/MTP implementation over IOUSBHost — the only backend
+- [x] Native PTP/MTP implementation over IOUSBHost, the only backend
 - [x] Validated on hardware: Garmin Edge 1040 (browse/read/write) and Galaxy S25 (browse/read, 242 MB download + 120 MB upload, photo-change events); a phone in PTP mode is left to Image Capture
 - [x] libmtp and libusb removed: no third-party dylibs, no bundling, no `--backend` toggle; the deployment target is no longer pinned to a Homebrew bottle's OS
 - [x] libmtp path: create files/folders at the root with parent 0xFFFFFFFF (Android rejects 0)
