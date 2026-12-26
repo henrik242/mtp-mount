@@ -8,6 +8,8 @@ the device appears in Finder's sidebar under Locations and under
 Device I/O is a self-contained PTP/MTP implementation over Apple's
 **IOUSBHost**, with no libmtp and no third-party dependencies.
 
+<a href="https://buymeacoffee.com/henrik242"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" width="170"></a>
+
 Requires an Apple Silicon Mac on macOS 14 Sonoma or later.
 
 ## Install

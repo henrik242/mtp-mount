@@ -33,7 +33,7 @@ jobs:
   # Compile check on every push/PR. No secrets, no signing.
   build:
     name: Build (unsigned compile check)
-    runs-on: macos-26
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v7
       - name: Install tools
@@ -69,7 +69,7 @@ jobs:
             -only-testing:MtpMountTests \
             test
 
-  # Launch the macos-26 build on the oldest hosted Apple Silicon image (15;
+  # Launch the xcode-27 build on the oldest hosted Apple Silicon image (15;
   # hosted 14 is retired). Catches launch-time crashes on an older OS, not
   # File Provider behaviour.
   smoke:
@@ -130,7 +130,7 @@ jobs:
     name: Signed notarized DMG
     needs: [build, smoke, shellcheck, gate]
     if: needs.gate.outputs.release == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     permissions:
       contents: write # create/attach release assets
     steps:
