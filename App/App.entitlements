@@ -6,9 +6,5 @@
     <string>358L7UXVJ4.no.synth.mtpmount</string>
     <key>com.apple.developer.team-identifier</key>
     <string>358L7UXVJ4</string>
-    <key>com.apple.security.application-groups</key>
-    <array>
-        <string>358L7UXVJ4.no.synth.mtpmount</string>
-    </array>
 </dict>
 </plist>
