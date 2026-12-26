@@ -29,8 +29,20 @@ final class AgentService: NSObject, MtpAgentXPC {
     private let instance = UUID().uuidString.prefix(8)
     private var epoch = 0
     private var lastScan: Date?
-    /// Why the last scan couldn't open an attached device, if it couldn't.
-    private var problem: MtpError?
+    /// Why the last scan couldn't list devices, if it couldn't.
+    private var scanProblem: MtpError?
+    /// Why the last scan couldn't open each attached device, by location.
+    private var problems: [UInt64: MtpError] = [:]
+    /// The problem to report: a scan failure, else a device the camera
+    /// service holds (so the app offers to release it), else any busy device,
+    /// else any other.
+    private var problem: MtpError? {
+        if let scanProblem { return scanProblem }
+        let all = problems.sorted { $0.key < $1.key }.map(\.value)
+        return all.first { $0.owner?.isCameraService == true }
+            ?? all.first { $0.kind == .deviceBusy }
+            ?? all.first
+    }
     /// Attached cameras (not file devices), by location, with their names.
     /// They aren't opened again until they're detached.
     private var ignored: [UInt64: String] = [:]
@@ -49,12 +61,14 @@ final class AgentService: NSObject, MtpAgentXPC {
     /// Called when a device couldn't be released safely; the process should
     /// exit so launchd can start a fresh agent that can open it again.
     var onUnsafeClose: (() -> Void)?
-    /// Stops the macOS camera service holding a device; true once it's gone.
-    /// Unset means it can't be stopped.
+    /// Stops the macOS camera service holding a device; true if it was
+    /// signalled. Unset means it can't be stopped. Runs off the device queue.
     var stopCameraService: ((UsbOwner) -> Bool)?
-    /// Wait between tries to open a device the camera service let go of.
+    /// Tries to open a device the camera service let go of, and the wait
+    /// between them.
+    var releaseAttempts = 8
     var releaseRetryDelay: TimeInterval = 0.25
-    static let releaseAttempts = 8
+    private let releaseQueue = DispatchQueue(label: "no.synth.mtpmount.agent.release")
 
     enum DeviceChange: Equatable {
         case opened(DeviceStatus)
@@ -114,12 +128,13 @@ final class AgentService: NSObject, MtpAgentXPC {
     private func scan(force: Bool = false) {
         if !force, let last = lastScan, now().timeIntervalSince(last) < Self.rescanInterval { return }
         lastScan = now()
-        problem = nil
+        scanProblem = nil
+        problems = [:]
         let attached: [RawDeviceInfo]
         do {
             attached = try bus.detect()
         } catch {
-            problem = MtpError(error)
+            scanProblem = MtpError(error)
             return
         }
         let attachedLocations = Set(attached.map(\.location))
@@ -156,7 +171,7 @@ final class AgentService: NSObject, MtpAgentXPC {
                     ignored[raw.location] = e.message
                     continue
                 }
-                problem = e
+                problems[raw.location] = e
                 log.error("opening device at \(raw.location) failed: \(e.message, privacy: .public)")
                 continue
             }
@@ -408,27 +423,40 @@ final class AgentService: NSObject, MtpAgentXPC {
     func releaseFromCameraService(reply: @escaping (NSError?) -> Void) {
         queue.async {
             self.scan(force: true)
-            guard let owner = self.problem?.owner, owner.isCameraService else {
-                reply(nil)   // it doesn't hold a device (any more)
+            let held = self.problems.filter { $0.value.owner?.isCameraService == true }
+            guard !held.isEmpty else {
+                reply(self.problem.flatMap { $0.kind == .deviceBusy ? $0.nsError : nil })
                 return
             }
-            guard let stop = self.stopCameraService, stop(owner) else {
-                reply(MtpError(.deviceBusy, "Couldn't stop the macOS camera service (ptpcamerad).",
-                               owner: owner).nsError)
-                return
+            let owners = Dictionary(held.values.compactMap(\.owner).map { ($0.pid, $0) },
+                                    uniquingKeysWith: { a, _ in a }).values
+            // Off the device queue, so other devices keep working meanwhile.
+            self.releaseQueue.async {
+                let stopped = owners.allSatisfy { self.stopCameraService?($0) ?? false }
+                self.queue.async {
+                    guard stopped else {
+                        reply(UsbOpenFailure.releaseFailed.nsError)
+                        return
+                    }
+                    self.openReleased(Set(held.keys), attempt: 1, reply: reply)
+                }
             }
-            log.notice("stopped \(UsbOwner.cameraService, privacy: .public); opening the device")
-            // The kernel lets go of the interface shortly after the process exits.
-            for attempt in 1...Self.releaseAttempts {
-                self.scan(force: true)
-                if self.problem?.kind != .deviceBusy { break }
-                if attempt < Self.releaseAttempts { Thread.sleep(forTimeInterval: self.releaseRetryDelay) }
+        }
+    }
+
+    /// Open the devices at `locations` once the kernel lets go of them, which
+    /// is shortly after the camera service exits. On the device queue.
+    private func openReleased(_ locations: Set<UInt64>, attempt: Int, reply: @escaping (NSError?) -> Void) {
+        scan(force: true)
+        let stillHeld = locations.contains { problems[$0]?.kind == .deviceBusy }
+        if !stillHeld {
+            reply(nil)
+        } else if attempt < releaseAttempts {
+            queue.asyncAfter(deadline: .now() + releaseRetryDelay) {
+                self.openReleased(locations, attempt: attempt + 1, reply: reply)
             }
-            if let problem = self.problem, problem.kind == .deviceBusy {
-                reply(problem.nsError)
-            } else {
-                reply(nil)
-            }
+        } else {
+            reply(UsbOpenFailure.releaseFailed.nsError)
         }
     }
 

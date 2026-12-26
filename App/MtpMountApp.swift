@@ -300,7 +300,8 @@ private struct WarningsView: View {
                     .buttonStyle(.borderedProminent)
             }
         }
-        ProblemNotice(problem: controller.problem, releasing: controller.releasing) {
+        ProblemNotice(problem: controller.problem, compact: compact, releasing: controller.releasing,
+                      releaseError: controller.releaseError) {
             Task { await controller.releaseFromCameraService() }
         }
         if !controller.ignoredDevices.isEmpty {
@@ -319,24 +320,34 @@ private struct WarningsView: View {
 
 private struct ProblemNotice: View {
     let problem: AgentProblem
+    let compact: Bool
     let releasing: Bool
+    let releaseError: String?
     let release: () -> Void
 
     var body: some View {
         switch problem {
         case .none:
             EmptyView()
-        case .busy(let message, let owner) where owner?.isCameraService == true:
-            Notice(symbol: "hand.raised.fill", tint: .orange, title: "The macOS camera service holds a device",
-                   detail: message) {
+        case .busy(_, let owner) where owner?.isCameraService == true:
+            // Not the agent's message: that one is written for Finder.
+            Notice(symbol: "hand.raised.fill", tint: .orange, title: "The macOS camera service is using a device",
+                   detail: compact
+                       ? "macOS took the device before MtpMount could."
+                       : "The macOS camera service (ptpcamerad) took the device before MtpMount could. "
+                         + "Release it to connect. macOS starts the service again by itself.") {
                 Button(releasing ? "Releasing…" : "Release Device", action: release)
                     .buttonStyle(.borderedProminent)
                     .disabled(releasing)
+                if let releaseError {
+                    Text(releaseError).font(.callout).foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         case .busy(let message, _):
             Notice(symbol: "hand.raised.fill", tint: .orange, title: "A device is in use by another app",
                    detail: message.isEmpty
-                       ? "Quit Image Capture, Android File Transfer, OpenMTP or the device maker's sync app, then reconnect."
+                       ? "Quit Image Capture, Android File Transfer, OpenMTP or the device maker's sync app, then reconnect the device."
                        : message)
         case .agentUnavailable:
             Notice(symbol: "exclamationmark.octagon.fill", tint: .red, title: "The MtpMount helper isn't running",
@@ -492,15 +503,19 @@ private struct Notice<Actions: View>: View {
                 .font(.title3)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).bold()
-                if let detail {
-                    Text(detail).font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                // Read as one element; the buttons stay separate, so
+                // VoiceOver can reach them.
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).bold()
+                    if let detail {
+                        Text(detail).font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .accessibilityElement(children: .combine)
                 actions()
             }
         }
-        .accessibilityElement(children: .combine)
     }
 }
 

@@ -13,6 +13,7 @@ final class AgentServiceTests: XCTestCase {
         phone = bus.attach(FakeDevice())
         clock = Date(timeIntervalSince1970: 1_000)
         service = AgentService(bus: bus, now: { [unowned self] in self.clock })
+        service.releaseRetryDelay = 0
         changes = []
         service.onChange = { [unowned self] in self.changes.append($0) }
     }
@@ -165,12 +166,13 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertTrue(o.message?.contains("OpenMTP") == true)
     }
 
+    private let camerad = UsbOwner(pid: 934, name: "ptpcamerad")
+
     private func release() -> NSError? {
         call { reply in service.releaseFromCameraService { reply($0) } }
     }
 
     func testReleaseStopsTheCameraServiceAndOpensTheDevice() {
-        let camerad = UsbOwner(pid: 934, name: "ptpcamerad")
         bus.busy = [phone.info.location]
         bus.owners = [phone.info.location: camerad]
         var stopped: [UsbOwner] = []
@@ -189,20 +191,81 @@ final class AgentServiceTests: XCTestCase {
 
     func testReleaseReportsADeviceThatStaysBusy() {
         bus.busy = [phone.info.location]
-        bus.owners = [phone.info.location: UsbOwner(pid: 934, name: "ptpcamerad")]
-        service.releaseRetryDelay = 0
+        bus.owners = [phone.info.location: camerad]
         service.stopCameraService = { _ in true }
+        let error = release()
+        XCTAssertEqual(error?.mtpFailure, .deviceBusy)
+        XCTAssertFalse(error?.localizedDescription.contains("Release Device") == true,
+                       "the failure doesn't send the user back to the same button")
+        XCTAssertEqual(bus.openCount, 1 + service.releaseAttempts)
+    }
+
+    func testReleaseReportsAServiceThatWontStop() {
+        bus.busy = [phone.info.location]
+        bus.owners = [phone.info.location: camerad]
+        var stops = 0
+        service.stopCameraService = { _ in stops += 1; return false }
+        XCTAssertEqual(release()?.mtpFailure, .deviceBusy)
+        XCTAssertEqual(stops, 1)
+    }
+
+    func testReleaseWithoutAStopperFails() {
+        bus.busy = [phone.info.location]
+        bus.owners = [phone.info.location: camerad]
         XCTAssertEqual(release()?.mtpFailure, .deviceBusy)
     }
 
-    func testReleaseLeavesOtherOwnersAlone() {
+    func testReleaseWaitsForTheDeviceToBeFreed() {
+        bus.busy = [phone.info.location]
+        bus.owners = [phone.info.location: camerad]
+        service.stopCameraService = { _ in true }
+        var opens = 0
+        // One open before the stop; the third try after it finds the device free.
+        bus.onOpen = { [unowned self] _ in
+            opens += 1
+            if opens == 4 { self.bus.busy = [] }
+        }
+        XCTAssertNil(release())
+        XCTAssertEqual(opens, 4)
+        XCTAssertEqual(overview().devices.map(\.key), [phone.key])
+    }
+
+    func testReleaseReportsAnotherAppHoldingTheDevice() {
         bus.busy = [phone.info.location]
         bus.owners = [phone.info.location: UsbOwner(pid: 4321, name: "OpenMTP")]
         var called = false
         service.stopCameraService = { _ in called = true; return true }
-        XCTAssertNil(release())
+        XCTAssertEqual(release()?.mtpFailure, .deviceBusy)
         XCTAssertFalse(called)
         XCTAssertEqual(overview().problem, .deviceBusy)
+    }
+
+    func testReleaseOfAnUnpluggedDeviceSucceeds() {
+        bus.busy = [phone.info.location]
+        bus.owners = [phone.info.location: camerad]
+        XCTAssertEqual(overview().owner, camerad)
+        bus.detach(phone)
+        var called = false
+        service.stopCameraService = { _ in called = true; return true }
+        XCTAssertNil(release())
+        XCTAssertFalse(called)
+        XCTAssertNil(overview().problem)
+    }
+
+    func testCameraServiceIsReportedFirstAmongBusyDevices() {
+        let other = bus.attach(FakeDevice(name: "Other", serial: "SER2", location: 0))
+        bus.busy = [phone.info.location, other.info.location]
+        bus.owners = [phone.info.location: camerad, other.info.location: UsbOwner(pid: 4321, name: "OpenMTP")]
+        XCTAssertEqual(overview().owner, camerad, "the app offers to release it, whichever device scans last")
+
+        service.stopCameraService = { [unowned self] _ in
+            self.bus.busy = [other.info.location]
+            return true
+        }
+        XCTAssertNil(release(), "the device it held opens; the other one is a separate problem")
+        let o = overview()
+        XCTAssertEqual(o.devices.map(\.key), [phone.key])
+        XCTAssertEqual(o.owner?.name, "OpenMTP")
     }
 
     func testCamerasAreLeftAloneUntilDetached() {

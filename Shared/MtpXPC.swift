@@ -60,18 +60,6 @@ struct UsbOwner: Codable, Equatable {
         self.pid = pid
         self.name = name
     }
-
-    /// Parse a `UsbExclusiveOwner` value; nil if it isn't "pid <n>, <name>".
-    init?(registryValue: String) {
-        let parts = registryValue.split(separator: ",", maxSplits: 1)
-        guard parts.count == 2 else { return nil }
-        let pidPart = parts[0].trimmingCharacters(in: .whitespaces)
-        guard pidPart.hasPrefix("pid "), let pid = Int32(pidPart.dropFirst(4).trimmingCharacters(in: .whitespaces)),
-              pid > 0 else { return nil }
-        let name = parts[1].trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty else { return nil }
-        self.init(pid: pid, name: name)
-    }
 }
 
 /// One open device, as the agent reports it (JSON over XPC).
@@ -209,9 +197,10 @@ extension NSError {
     /// JSON-encoded `AgentOverview`: the open devices (after checking that
     /// they're alive and opening newly attached ones).
     func overview(reply: @escaping (_ json: Data?) -> Void)
-    /// Stop the macOS camera service when it holds a device (the overview's
+    /// Stop the macOS camera service where it holds a device (the overview's
     /// `owner` is `ptpcamerad`), then open the device. Fails with `.deviceBusy`
-    /// if the device is still held afterwards.
+    /// if that device is still held afterwards, or if the camera service holds
+    /// nothing but another app holds a device.
     func releaseFromCameraService(reply: @escaping (_ error: NSError?) -> Void)
     /// JSON-encoded `[MtpEntry]` for the children of `parent` (`rootParent` = top).
     func list(device: String, parent: UInt32, reply: @escaping (_ json: Data?, _ error: NSError?) -> Void)

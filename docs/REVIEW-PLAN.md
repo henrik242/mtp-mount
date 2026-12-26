@@ -9,7 +9,7 @@ Platform decision: Apple Silicon only, macOS 14+, latest Xcode (no Intel support
 
 ## Build & CI
 - [x] CI builds every branch push (so each fix is compile-checked)
-- [x] Latest runner/Xcode (`macos-26`), deployment target matches the bundled Homebrew dylibs, arm64 only
+- [x] Latest runner/Xcode (`xcode-27`), deployment target matches the bundled Homebrew dylibs, arm64 only
 - [x] `contents: write` scoped to the release job only
 
 ## Critical

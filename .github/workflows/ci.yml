@@ -39,7 +39,10 @@ jobs:
       - name: Install tools
         run: brew install xcodegen
       - name: Toolchain
-        run: xcodebuild -version && sw_vers
+        run: |
+          xcodebuild -version && sw_vers
+          # Releases come from this compiler: fail on an unexpected Xcode.
+          xcodebuild -version | head -1 | grep -q '^Xcode 27\.' || { echo "::error::Expected Xcode 27"; exit 1; }
       - name: Generate Xcode project
         run: xcodegen generate
       - name: Build (signing disabled)
@@ -69,11 +72,10 @@ jobs:
             -only-testing:MtpMountTests \
             test
 
-  # Launch the xcode-27 build on the oldest hosted Apple Silicon image (15;
-  # hosted 14 is retired). Catches launch-time crashes on an older OS, not
-  # File Provider behaviour.
+  # Launch the build from the xcode-27 runner on an older OS (macos-26).
+  # Catches launch-time crashes, not File Provider behaviour.
   smoke:
-    name: Launch on macOS 15
+    name: Launch on macOS 26
     needs: build
     runs-on: macos-26
     steps:
@@ -135,6 +137,11 @@ jobs:
       contents: write # create/attach release assets
     steps:
       - uses: actions/checkout@v7
+      - name: Toolchain
+        run: |
+          xcodebuild -version && sw_vers
+          # Releases come from this compiler: fail on an unexpected Xcode.
+          xcodebuild -version | head -1 | grep -q '^Xcode 27\.' || { echo "::error::Expected Xcode 27"; exit 1; }
       - name: Install tools
         run: brew install xcodegen
 

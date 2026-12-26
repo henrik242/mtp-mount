@@ -16,7 +16,10 @@ log stream --predicate 'subsystem == "no.synth.mtpmount"' --level debug
 - [ ] Replug: the location reappears and shows current contents without restarting anything
 - [ ] Phone locked / USB mode "Charging only": app explains to unlock and choose "File transfer"; switching mode connects without replugging
 - [ ] Open Image Capture / Android File Transfer / a vendor sync app first, then plug in: app shows "in use by another app" with the hint and the app's name; quitting that app and replugging recovers
-- [ ] `ptpcamerad` holds the phone (`ioreg -r -c IOUSBHostInterface -l -w0 | grep UsbExclusiveOwner`): app shows "The macOS camera service holds a device"; Release Device opens the phone, and `ptpcamerad` comes back without taking it
+- [ ] `ptpcamerad` holds the phone (`ioreg -r -c IOUSBHostInterface -l -w0 | grep UsbExclusiveOwner`): app shows "The macOS camera service is using a device"; Release Device opens the phone, a second mounted device keeps working meanwhile, and `ptpcamerad` comes back without taking it
+- [ ] With `ptpcamerad` running, switch a connected phone from Charging to File transfer: MtpMount opens it (the new MTP interface is noticed without a replug)
+- [ ] After a release, unplug and replug the phone: note whether `ptpcamerad` claims it again, and that Release Device still works if it does
+- [ ] Release Device that fails (the device stays held): the error shows under the button, in the window and in the menu bar
 - [ ] Sleep the Mac with the device attached, wake: first browse works (or recovers on the next try)
 
 ## Changes made on the device

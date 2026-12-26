@@ -9,8 +9,10 @@ final class FakeBus: MtpBus {
     private(set) var openCount = 0
     /// Locations whose open fails as "in use by another app".
     var busy: Set<UInt64> = []
-    /// Who holds each busy location, if known.
+    /// Who holds each busy location's interface, if known.
     var owners: [UInt64: UsbOwner] = [:]
+    /// Called at the start of each `open`.
+    var onOpen: ((RawDeviceInfo) -> Void)?
     /// Locations holding a camera (released at once as "not a file device").
     var cameras: Set<UInt64> = []
 
@@ -32,11 +34,17 @@ final class FakeBus: MtpBus {
 
     func open(_ info: RawDeviceInfo) throws -> MtpDevice {
         openCount += 1
+        onOpen?(info)
         guard let device = attached.first(where: { $0.info == info }) else {
             throw MtpError(.noDevice, "gone")
         }
         guard !busy.contains(info.location) else {
-            throw UsbOpenFailure.busy(owners[info.location])
+            // As IOUSBHost reports it: the cause under a generic failure.
+            let cause = NSError(domain: "IOUSBHostErrorDomain", code: Int(UsbOpenFailure.exclusiveAccess))
+            let error = NSError(domain: "IOUSBHostErrorDomain", code: Int(Int32(bitPattern: 0xE000_02BC)),
+                                userInfo: [NSUnderlyingErrorKey: cause])
+            throw UsbOpenFailure.error(for: error, interfaceOwner: owners[info.location], deviceOwner: nil,
+                                       ownPID: getpid())
         }
         guard !cameras.contains(info.location) else { throw MtpError(.notFileDevice, device.name) }
         device.isOpen = true

@@ -8,8 +8,6 @@ the device appears in Finder's sidebar under Locations and under
 Device I/O is a self-contained PTP/MTP implementation over Apple's
 **IOUSBHost**, with no libmtp and no third-party dependencies.
 
-<a href="https://buymeacoffee.com/henrik242"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" width="170"></a>
-
 Requires an Apple Silicon Mac on macOS 14 Sonoma or later.
 
 ## Install
@@ -57,10 +55,11 @@ within a few seconds.
   and any maker's sync app. If Image Capture or Photos opens when you plug the
   device in, open Image Capture, select the device and set "Connecting this
   device opens" to **No application**. Then reconnect.
-- **"The macOS camera service holds a device"**: the macOS camera service
+- **"The macOS camera service is using a device"**: the macOS camera service
   (`ptpcamerad`) can claim a phone before MtpMount does. Click **Release
   Device** in MtpMount. This stops the service and opens the device. macOS
-  starts the service again by itself, and it leaves the device to MtpMount.
+  starts the service again by itself, and it usually leaves the device alone
+  after that. If the device is still held, disconnect it and connect it again.
   To see which process holds a device, run
   `ioreg -r -c IOUSBHostInterface -l -w0 | grep UsbExclusiveOwner`.
 - **"No device connected"** although it's plugged in: use a data cable (not
@@ -161,12 +160,13 @@ The result passes `spctl -a -t open --context context:primary-signature`.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on an Apple Silicon runner (`macos-26`):
+`.github/workflows/ci.yml` builds on the hosted `xcode-27` runner, and fails
+if its Xcode isn't 27:
 
 - **build**: on every push/PR, an unsigned compile check (no secrets) that
   also checks every binary's minimum macOS against `project.yml`.
-- **smoke**: launches that build on `macos-15`, the oldest hosted Apple Silicon
-  image, and fails if it crashes.
+- **smoke**: launches that build on `macos-26`, an older OS, and fails if it
+  crashes.
 - **release**: on a `v*` tag, builds Release, runs both scripts, and attaches
   the signed, notarized, stapled DMG to the GitHub Release. It runs only when
   the signing secrets are present and imports them into a temporary keychain
@@ -202,3 +202,7 @@ or differently signed local builds can't talk to each other.
 GNU General Public License, version 2 or (at your option) any later version.
 See [`LICENSE`](LICENSE). The license text ships inside the app
 (`Contents/Resources/Licenses`).
+
+## Support
+
+<a href="https://buymeacoffee.com/henrik242"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" width="170"></a>

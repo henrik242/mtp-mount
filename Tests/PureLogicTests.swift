@@ -184,24 +184,77 @@ final class UsbOpenFailureTests: XCTestCase {
                                   NSUnderlyingErrorKey: cause])
     }
 
+    private let camerad = UsbOwner(pid: 934, name: "ptpcamerad")
+    private let openMTP = UsbOwner(pid: 4321, name: "OpenMTP")
+
+    private func failure(_ error: Error, interface: UsbOwner? = nil, device: UsbOwner? = nil,
+                         ownPID: Int32 = 1) -> MtpError {
+        UsbOpenFailure.error(for: error, interfaceOwner: interface, deviceOwner: device, ownPID: ownPID)
+    }
+
     func testWrappedExclusiveAccessIsBusy() {
-        let e = UsbOpenFailure.error(for: wrapped(UsbOpenFailure.exclusiveAccess), owner: nil, ownPID: 1)
+        let e = failure(wrapped(UsbOpenFailure.exclusiveAccess))
         XCTAssertEqual(e.kind, .deviceBusy)
         XCTAssertNil(e.owner)
     }
 
-    func testOwnerMakesItBusyWhateverTheCode() {
-        let camerad = UsbOwner(pid: 934, name: "ptpcamerad")
-        let e = UsbOpenFailure.error(for: wrapped(-1), owner: camerad, ownPID: 1)
+    func testPlainExclusiveAccessIsBusy() {
+        let error = NSError(domain: "IOUSBHostErrorDomain", code: Int(UsbOpenFailure.exclusiveAccess))
+        XCTAssertEqual(failure(error).kind, .deviceBusy)
+    }
+
+    func testALoopingChainEnds() {
+        let error = NSError(domain: "x", code: -1)
+        let looping = NSError(domain: "x", code: -1, userInfo: [NSUnderlyingErrorKey: error])
+        let top = NSError(domain: "x", code: -1, userInfo: [NSUnderlyingErrorKey: looping])
+        XCTAssertEqual(failure(top).kind, .noDevice)
+    }
+
+    func testInterfaceOwnerMakesItBusyWhateverTheCode() {
+        let e = failure(wrapped(-1), interface: camerad)
         XCTAssertEqual(e.kind, .deviceBusy)
         XCTAssertEqual(e.owner, camerad)
         XCTAssertTrue(e.message.contains("ptpcamerad"))
+        XCTAssertTrue(e.message.contains("Release Device"), "Finder shows this, so it says what to do in the app")
+    }
+
+    func testDeviceOwnerCountsOnlyWithExclusiveAccess() {
+        XCTAssertEqual(failure(wrapped(-1), device: camerad).kind, .noDevice,
+                       "an unrelated failure isn't blamed on the camera service")
+        XCTAssertEqual(failure(wrapped(UsbOpenFailure.exclusiveAccess), device: camerad).owner, camerad)
+    }
+
+    func testOtherOwnerIsNamedWithoutPid() {
+        let e = failure(wrapped(-1), interface: openMTP)
+        XCTAssertEqual(e.owner, openMTP)
+        XCTAssertTrue(e.message.hasPrefix("OpenMTP is using the device"))
+        XCTAssertFalse(e.message.contains("4321"))
     }
 
     func testOtherFailuresAreNoDevice() {
-        XCTAssertEqual(UsbOpenFailure.error(for: wrapped(-1), owner: nil, ownPID: 1).kind, .noDevice)
+        XCTAssertEqual(failure(wrapped(-1)).kind, .noDevice)
         let own = UsbOwner(pid: 77, name: "mtpmount-agent")
-        XCTAssertEqual(UsbOpenFailure.error(for: wrapped(-1), owner: own, ownPID: 77).kind, .noDevice,
+        XCTAssertEqual(failure(wrapped(-1), interface: own, ownPID: 77).kind, .noDevice,
                        "the agent's own claim isn't another app")
+    }
+
+    func testOwnerRoundTripsAndOldOverviewsDecode() throws {
+        XCTAssertEqual(try JSONDecoder().decode(UsbOwner.self, from: JSONEncoder().encode(camerad)), camerad)
+        let old = Data(#"{"devices":[],"problem":2,"message":"busy","ignoredDevices":[],"agentVersion":"0.2.8"}"#.utf8)
+        let overview = try JSONDecoder().decode(AgentOverview.self, from: old)
+        XCTAssertEqual(overview.problem, .deviceBusy)
+        XCTAssertNil(overview.owner)
+    }
+
+    func testCameraServiceStopChecksTheLiveProcess() {
+        var killed: [Int32] = []
+        let kill: (Int32) -> Bool = { killed.append($0); return true }
+        XCTAssertFalse(CameraService.stop(camerad, processName: { _ in "Safari" }, kill: kill),
+                       "a reused pid is left alone")
+        XCTAssertFalse(CameraService.stop(camerad, processName: { _ in nil }, kill: kill))
+        XCTAssertFalse(CameraService.stop(openMTP, processName: { _ in "OpenMTP" }, kill: kill))
+        XCTAssertEqual(killed, [])
+        XCTAssertTrue(CameraService.stop(camerad, processName: { _ in "ptpcamerad" }, kill: kill))
+        XCTAssertEqual(killed, [934])
     }
 }

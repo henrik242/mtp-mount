@@ -121,9 +121,14 @@ final class USBTransport: PTPTransport {
             interface = try IOUSBHostInterface(__ioService: service, options: [], queue: ioQueue,
                                                interestHandler: nil)
         } catch {
-            let owner = Self.exclusiveOwner(service)
-            if let owner { log.notice("USB interface held by \(owner.name, privacy: .public) (pid \(owner.pid))") }
-            throw UsbOpenFailure.error(for: error, owner: owner, ownPID: getpid())
+            let interfaceOwner = Self.exclusiveOwner(service, inParents: false)
+            let deviceOwner = Self.exclusiveOwner(service, inParents: true)
+            let failure = UsbOpenFailure.error(for: error, interfaceOwner: interfaceOwner, deviceOwner: deviceOwner,
+                                               ownPID: getpid())
+            if let owner = failure.owner {
+                log.notice("USB interface held by \(owner.name, privacy: .public) (pid \(owner.pid))")
+            }
+            throw failure
         }
 
         var bulkInAddress: Int?, bulkOutAddress: Int?, interruptAddress: Int?
@@ -163,17 +168,14 @@ final class USBTransport: PTPTransport {
         armEventRead()
     }
 
-    /// Who holds `service` (or the device above it) for exclusive use, per
-    /// the registry's `UsbExclusiveOwner`.
-    private static func exclusiveOwner(_ service: io_service_t) -> UsbOwner? {
-        for options in [IOOptionBits(0), IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)] {
-            if let value = IORegistryEntrySearchCFProperty(service, kIOServicePlane, "UsbExclusiveOwner" as CFString,
-                                                           kCFAllocatorDefault, options) as? String,
-               let owner = UsbOwner(registryValue: value) {
-                return owner
-            }
-        }
-        return nil
+    /// Who holds `service` for exclusive use, per the registry's
+    /// `UsbExclusiveOwner`. With `inParents`, the entries above it (the
+    /// device) are searched as well.
+    private static func exclusiveOwner(_ service: io_service_t, inParents: Bool) -> UsbOwner? {
+        let options = inParents ? IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents) : 0
+        guard let value = IORegistryEntrySearchCFProperty(service, kIOServicePlane, "UsbExclusiveOwner" as CFString,
+                                                          kCFAllocatorDefault, options) as? String else { return nil }
+        return UsbOwner(registryValue: value)
     }
 
     /// Read off whatever an earlier session left unread. Android won't accept

@@ -103,6 +103,7 @@ targets:
       - Agent/AgentService.swift
       - Agent/UsbClass.swift
       - Agent/UsbOpenFailure.swift
+      - Agent/CameraService.swift
       - Agent/MTP/PTPCodec.swift
       - Agent/MTP/PTPSession.swift
       - Extension/Model.swift

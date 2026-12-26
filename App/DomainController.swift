@@ -50,6 +50,8 @@ final class DomainController: ObservableObject {
     @Published var message: String?
     /// The agent is stopping the camera service for a busy device.
     @Published private(set) var releasing = false
+    /// Why the last Release Device failed, while the device is still held.
+    @Published private(set) var releaseError: String?
 
     /// Something the menu bar icon should badge: setup needed or a device error.
     var needsAttention: Bool {
@@ -227,6 +229,7 @@ final class DomainController: ObservableObject {
             case nil, .noDevice?: problem = .none
             default: problem = .error(message: o.message ?? "Unknown error")
             }
+            if o.owner?.isCameraService != true { releaseError = nil }
         }
 
         // A stale helper (an old binary still bootstrapped after an app update)
@@ -336,10 +339,11 @@ final class DomainController: ObservableObject {
         guard !releasing else { return }
         releasing = true
         defer { releasing = false }
-        if let error = await statusClient.releaseFromCameraService() {
+        let error = await statusClient.releaseFromCameraService()
+        if let error {
             log.error("releasing the device failed: \(error.localizedDescription, privacy: .public)")
-            message = "Couldn't release the device: \(error.localizedDescription)"
         }
+        releaseError = error?.localizedDescription
         await refresh()
     }
 
