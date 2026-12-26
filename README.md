@@ -197,7 +197,8 @@ if its Xcode isn't 27:
   the extension share the document group (`scripts/check-entitlements.sh`),
   and makes a signed, notarized, stapled DMG. On a `v*` tag it attaches the
   DMG and its `.sha256` to the GitHub Release; the tag must match
-  `MARKETING_VERSION`. On a push to `main` it keeps the DMG as an artifact,
+  `MARKETING_VERSION`. A rerun never replaces a DMG that a release already
+  has, because the Homebrew cask pins its hash. On a push to `main` it keeps the DMG as an artifact,
   `MtpMount-<version>-<commit>`, for 14 days, so you can test a build without
   a release. It runs only when the signing secrets are present and imports
   them into a temporary keychain that is deleted afterward. A smoke job that
