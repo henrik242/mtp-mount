@@ -46,7 +46,7 @@ enum MtpFailure: Int, Codable, CaseIterable {
 
 /// The process that holds a device's USB interface for exclusive use, from
 /// the IOKit registry property `UsbExclusiveOwner` ("pid 934, ptpcamerad").
-struct UsbOwner: Codable, Equatable {
+struct UsbOwner: Codable, Hashable {
     var pid: Int32
     var name: String
 
@@ -55,11 +55,6 @@ struct UsbOwner: Codable, Equatable {
     static let cameraService = "ptpcamerad"
 
     var isCameraService: Bool { name == Self.cameraService }
-
-    init(pid: Int32, name: String) {
-        self.pid = pid
-        self.name = name
-    }
 }
 
 /// One Finder location, as the agent reports it (JSON over XPC). Multiple
@@ -94,9 +89,12 @@ struct AgentOverview: Codable, Equatable {
     func device(_ key: String) -> DeviceStatus? { devices.first { $0.key == key } }
 }
 
-/// Stable per-device identifiers: the USB serial number when the device has
+/// Stable location identifiers: the USB serial number when the device has
 /// one, otherwise vendor/product id (so two identical serial-less devices
-/// would share a location, which is rare for MTP devices).
+/// would share a location, which is rare for MTP devices). A key names one
+/// storage area, so one Finder location: the primary area has the bare
+/// device key, others add `storage(_:on:)`'s suffix. The XPC labels and
+/// `DeviceStatus` still say "device" for compatibility.
 enum DeviceKey {
     static let prefix = "mtp-"
 

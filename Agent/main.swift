@@ -65,7 +65,7 @@ enum Domains {
             }
             NSFileProviderManager.add(FP.domain(forDevice: status.key, name: status.name)) { error in
                 if let error {
-                    log.notice("adding domain from the helper failed (\(error.localizedDescription, privacy: .public)); asking the app")
+                    log.notice("adding domain \(status.key, privacy: .public) from the helper failed (\(String(describing: error as NSError), privacy: .public)); asking the app")
                     launchAppToSyncDomains()
                 } else {
                     log.info("added domain \(status.key, privacy: .public)")
@@ -123,10 +123,6 @@ service.onUnsafeClose = {
     log.error("exiting so launchd can restart the agent with a clean USB state")
     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { exit(0) }
 }
-
-// The app's "Release Device" button stops the macOS camera service when it
-// holds a device.
-service.stopCameraService = { CameraService.stop($0) }
 
 // Pick up changes devices report while connected (e.g. a new photo).
 service.startEventPolling()

@@ -18,6 +18,10 @@ final class AgentService: NSObject, MtpAgentXPC {
     /// so a burst of Finder requests for a detached device doesn't hammer USB.
     static let rescanInterval: TimeInterval = 2
     static let journalLimit = 5_000
+    /// The camera service takes the interface while the helper restarts (an
+    /// update, Reset). Devices it holds this soon after start were most likely
+    /// ours a moment ago, so they are released without a click, once each.
+    static let autoReleaseWindow: TimeInterval = 30
 
     private let queue: DispatchQueue
     private let bus: MtpBus
@@ -27,18 +31,20 @@ final class AgentService: NSObject, MtpAgentXPC {
     private let ptpCameraName: (_ vendor: UInt16, _ product: UInt16) -> String?
     /// Distinguishes this agent process, so session ids never repeat across restarts.
     private let instance = UUID().uuidString.prefix(8)
+    private let started: Date
+    private var autoReleased: Set<UInt64> = []
     private var epoch = 0
     private var lastScan: Date?
     /// Why the last scan couldn't list devices, if it couldn't.
     private var scanProblem: MtpError?
-    /// Why the last scan couldn't open each attached device, by location.
-    private var problems: [UInt64: MtpError] = [:]
+    /// Why the last scan couldn't open each attached device, by USB location.
+    private var openFailures: [UInt64: MtpError] = [:]
     /// The problem to report: a scan failure, else a device the camera
     /// service holds (so the app offers to release it), else any busy device,
     /// else any other.
     private var problem: MtpError? {
         if let scanProblem { return scanProblem }
-        let all = problems.sorted { $0.key < $1.key }.map(\.value)
+        let all = openFailures.sorted { $0.key < $1.key }.map(\.value)
         return all.first { $0.owner?.isCameraService == true }
             ?? all.first { $0.kind == .deviceBusy }
             ?? all.first
@@ -60,14 +66,12 @@ final class AgentService: NSObject, MtpAgentXPC {
     /// Called when a device couldn't be released safely; the process should
     /// exit so launchd can start a fresh agent that can open it again.
     var onUnsafeClose: (() -> Void)?
-    /// Stops the macOS camera service holding a device; true if it was
-    /// signalled. Unset means it can't be stopped. Runs off the device queue.
-    var stopCameraService: ((UsbOwner) -> Bool)?
-    /// Tries to open a device the camera service let go of, and the wait
-    /// between them.
+    /// Stops the macOS camera service holding a device; true if it was signalled.
+    var stopCameraService: (UsbOwner) -> Bool = { CameraService.stop($0) }
+    /// How many times to try to open a device the camera service let go of.
     var releaseAttempts = 8
+    /// The wait between those tries.
     var releaseRetryDelay: TimeInterval = 0.25
-    private let releaseQueue = DispatchQueue(label: "no.synth.mtpmount.agent.release")
 
     enum DeviceChange: Equatable {
         case opened(DeviceStatus)
@@ -83,6 +87,7 @@ final class AgentService: NSObject, MtpAgentXPC {
         self.queue = queue
         self.now = now
         self.ptpCameraName = ptpCameraName
+        started = now()
     }
 
     // MARK: - Devices
@@ -100,9 +105,9 @@ final class AgentService: NSObject, MtpAgentXPC {
         /// that is present or not at connect time doesn't move it, so its
         /// Finder location, cache and pending uploads stay put.
         let primaryStorageID: UInt32?
-        /// ObjectRemoved carries only a handle. Remember which storage Finder
-        /// saw it on, without caching any file metadata.
-        var owners: [UInt32: UInt32] = [:]
+        /// ObjectRemoved carries only a handle. With more than one storage,
+        /// remember which one Finder saw it on, without caching any metadata.
+        private(set) var storageOfHandle: [UInt32: UInt32] = [:]
         var journal: [(seq: UInt64, change: Change)] = []
         var changeSeq: UInt64 = 0
         /// Positions at or below this are no longer covered by the journal.
@@ -114,6 +119,16 @@ final class AgentService: NSObject, MtpAgentXPC {
             self.device = device
             self.sessionID = sessionID
             primaryStorageID = device.storages.map(\.id).min()
+        }
+
+        func remember(_ id: UInt32, on storageID: UInt32) {
+            if device.storages.count > 1 { storageOfHandle[id] = storageID }
+        }
+
+        func forget(_ id: UInt32) -> UInt32? { storageOfHandle.removeValue(forKey: id) }
+
+        func forgetStorages(except ids: Set<UInt32>) {
+            storageOfHandle = storageOfHandle.filter { ids.contains($0.value) }
         }
 
         func record(_ change: Change) {
@@ -129,6 +144,8 @@ final class AgentService: NSObject, MtpAgentXPC {
 
     /// One Finder location. All requests in it are scoped to one storage,
     /// including operations that use only a handle on the wire.
+    /// Requests that read an object also record its storage (see
+    /// `OpenDevice.remember`).
     private struct Location {
         let open: OpenDevice
         let storageID: UInt32
@@ -145,7 +162,7 @@ final class AgentService: NSObject, MtpAgentXPC {
             guard let entry = try device.metadata(id: id), entry.storageID == storageID else {
                 throw MtpError(.noSuchObject, "No such object on this storage.")
             }
-            open.owners[id] = storageID
+            open.remember(id, on: storageID)
             return entry
         }
 
@@ -157,7 +174,7 @@ final class AgentService: NSObject, MtpAgentXPC {
                 throw MtpError(.noSuchObject, "The parent isn't a folder.")
             }
             let entries = try device.list(storageID: storageID, parent: parent)
-            for entry in entries { open.owners[entry.id] = storageID }
+            for entry in entries { open.remember(entry.id, on: storageID) }
             return entries
         }
 
@@ -192,6 +209,14 @@ final class AgentService: NSObject, MtpAgentXPC {
         let storages = open.device.storages
         let ids = Set(storages.map(\.id))
         let mounted = locations(for: open)
+        // A locked phone or a USB mode change can report no storage for a
+        // moment. Keep the locations (and their pending uploads) until the
+        // session itself fails.
+        if ids.isEmpty && !mounted.isEmpty {
+            log.notice("\(open.key, privacy: .public) reported no storage; keeping its locations")
+            if storageChanged { open.record(.rescan) }
+            return
+        }
         let removed = mounted.filter { !ids.contains($0.storageID) }
         // Even without a StoreRemoved event, an old anchor must expire if
         // the slot later comes back with the same storage ID.
@@ -201,18 +226,14 @@ final class AgentService: NSObject, MtpAgentXPC {
             locations[location.key] = nil
             onChange?(.lost(key: location.key, error: .noDevice))
         }
-        if !removed.isEmpty { open.owners = open.owners.filter { ids.contains($0.value) } }
+        if !removed.isEmpty { open.forgetStorages(except: ids) }
         let deviceName = open.device.deviceName() ?? "MTP Device"
         var names = Set(locations(for: open).map { $0.name.lowercased() })
         for storage in storages {
             let primary = storage.id == open.primaryStorageID
             let key = primary ? open.key : DeviceKey.storage(storage.id, on: open.key)
             guard locations[key] == nil else { continue }
-            let label = storage.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-            var name = primary ? deviceName : "\(deviceName) - \(label)"
-            if names.contains(name.lowercased()) {
-                name += String(format: " (%08X)", storage.id)
-            }
+            let name = Self.locationName(storage.name, primary: primary, deviceName: deviceName, taken: names)
             names.insert(name.lowercased())
             let location = Location(open: open, storageID: storage.id, key: key, name: name)
             locations[key] = location
@@ -221,12 +242,26 @@ final class AgentService: NSObject, MtpAgentXPC {
         }
     }
 
+    /// The Finder name of a storage area: the device name for the primary area,
+    /// else "Device - Label". A clash gets " 2", " 3", as Finder does.
+    static func locationName(_ label: String, primary: Bool, deviceName: String, taken: Set<String>) -> String {
+        let label = label.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        let base = primary ? deviceName : "\(deviceName) - \(label)"
+        var name = base
+        var n = 2
+        while taken.contains(name.lowercased()) {
+            name = "\(base) \(n)"
+            n += 1
+        }
+        return name
+    }
+
     /// Open every attached device that isn't open yet. Rate-limited unless forced.
     private func scan(force: Bool = false) {
         if !force, let last = lastScan, now().timeIntervalSince(last) < Self.rescanInterval { return }
         lastScan = now()
         scanProblem = nil
-        problems = [:]
+        openFailures = [:]
         let attached: [RawDeviceInfo]
         do {
             attached = try bus.detect()
@@ -268,7 +303,7 @@ final class AgentService: NSObject, MtpAgentXPC {
                     ignored[raw.location] = e.message
                     continue
                 }
-                problems[raw.location] = e
+                openFailures[raw.location] = e
                 log.error("opening device at \(raw.location) failed: \(e.message, privacy: .public)")
                 continue
             }
@@ -283,6 +318,26 @@ final class AgentService: NSObject, MtpAgentXPC {
             let open = OpenDevice(key: key, raw: raw, device: device, sessionID: "\(instance)-\(epoch)")
             devices[key] = open
             syncLocations(open)
+        }
+        autoReleaseAfterRestart()
+    }
+
+    /// Devices the camera service holds, by USB location.
+    private func heldByCameraService() -> [UInt64: MtpError] {
+        openFailures.filter { $0.value.owner?.isCameraService == true }
+    }
+
+    /// See `autoReleaseWindow`.
+    private func autoReleaseAfterRestart() {
+        guard now().timeIntervalSince(started) < Self.autoReleaseWindow else { return }
+        let held = heldByCameraService().filter { !autoReleased.contains($0.key) }
+        guard !held.isEmpty else { return }
+        autoReleased.formUnion(held.keys)
+        log.notice("the camera service took \(held.count) device(s) while the helper started; releasing")
+        queue.async {
+            self.release(held) { error in
+                if let error { log.error("automatic release failed: \(error.localizedDescription, privacy: .public)") }
+            }
         }
     }
 
@@ -368,7 +423,7 @@ final class AgentService: NSObject, MtpAgentXPC {
                 switch event {
                 case .objectAdded(let id): open.record(.updated(id))
                 case .objectRemoved(let id):
-                    open.record(.deleted(id, storageID: open.owners.removeValue(forKey: id)))
+                    open.record(.deleted(id, storageID: open.forget(id)))
                 case .storageChanged: storageChanged = true
                 case .linkLost: linkLost = true
                 }
@@ -409,18 +464,18 @@ final class AgentService: NSObject, MtpAgentXPC {
         for id in order {
             if case .updated = latest[id], let entry = try open.device.metadata(id: id) {
                 guard entry.storageID == location.storageID else { continue }
-                open.owners[id] = entry.storageID
+                open.remember(id, on: entry.storageID)
                 result.updated.append(entry)
             } else {
                 // Only report removals to the area that exposed the handle.
                 // With one area there is no ambiguity, even for unseen IDs.
-                let owner: UInt32?
-                if case .deleted(_, let storageID) = latest[id] {
-                    owner = storageID
+                let storageID: UInt32?
+                if case .deleted(_, let removedFrom) = latest[id] {
+                    storageID = removedFrom
                 } else {
-                    owner = open.owners[id]  // vanished before the re-read
+                    storageID = open.storageOfHandle[id]  // vanished before the re-read
                 }
-                if owner == location.storageID || (owner == nil && open.device.storages.count == 1) {
+                if storageID == location.storageID || (storageID == nil && open.device.storages.count == 1) {
                     result.deleted.append(id)
                 }
             }
@@ -506,11 +561,12 @@ final class AgentService: NSObject, MtpAgentXPC {
         queue.async {
             self.pingAll()
             self.scan()
+            let problem = self.problem
             let overview = AgentOverview(
                 devices: self.locations.values.map(\.status).sorted { $0.name < $1.name },
-                problem: self.problem?.kind,
-                message: self.problem?.message,
-                owner: self.problem?.owner,
+                problem: problem?.kind,
+                message: problem?.message,
+                owner: problem?.owner,
                 ignoredDevices: self.ignored.values.sorted(),
                 agentVersion: MtpAgentConfig.bundleVersion)
             reply(try? Self.encode(overview))
@@ -520,40 +576,61 @@ final class AgentService: NSObject, MtpAgentXPC {
     func releaseFromCameraService(reply: @escaping (NSError?) -> Void) {
         queue.async {
             self.scan(force: true)
-            let held = self.problems.filter { $0.value.owner?.isCameraService == true }
+            let held = self.heldByCameraService()
             guard !held.isEmpty else {
-                reply(self.problem.flatMap { $0.kind == .deviceBusy ? $0.nsError : nil })
+                // Nothing for the camera service to let go of. If another app
+                // holds a device, say so; else there is nothing to do.
+                if let problem = self.problem, problem.kind == .deviceBusy {
+                    reply(problem.nsError)
+                } else {
+                    reply(nil)
+                }
                 return
             }
-            let owners = Dictionary(held.values.compactMap(\.owner).map { ($0.pid, $0) },
-                                    uniquingKeysWith: { a, _ in a }).values
-            // Off the device queue, so other devices keep working meanwhile.
-            self.releaseQueue.async {
-                let stopped = owners.allSatisfy { self.stopCameraService?($0) ?? false }
-                self.queue.async {
-                    guard stopped else {
-                        reply(UsbOpenFailure.releaseFailed.nsError)
-                        return
-                    }
-                    self.openReleased(Set(held.keys), attempt: 1, reply: reply)
-                }
-            }
+            self.release(held, reply: reply)
         }
     }
 
-    /// Open the devices at `locations` once the kernel lets go of them, which
-    /// is shortly after the camera service exits. On the device queue.
-    private func openReleased(_ usbLocations: Set<UInt64>, attempt: Int, reply: @escaping (NSError?) -> Void) {
-        scan(force: true)
-        let stillHeld = usbLocations.contains { problems[$0]?.kind == .deviceBusy }
-        if !stillHeld {
-            reply(nil)
-        } else if attempt < releaseAttempts {
-            queue.asyncAfter(deadline: .now() + releaseRetryDelay) {
-                self.openReleased(usbLocations, attempt: attempt + 1, reply: reply)
-            }
-        } else {
+    /// Stop the camera service where it holds `held`, then open those
+    /// devices. On the device queue.
+    private func release(_ held: [UInt64: MtpError], reply: @escaping (NSError?) -> Void) {
+        let owners = Set(held.values.compactMap(\.owner))
+        guard owners.allSatisfy(stopCameraService) else {
             reply(UsbOpenFailure.releaseFailed.nsError)
+            return
+        }
+        openReleased(Set(held.keys), stopped: Set(owners.map(\.pid)), attempt: 1, reply: reply)
+    }
+
+    /// Open the devices at `usbLocations` once the kernel lets go of them,
+    /// shortly after the camera service exits. launchd restarts the service,
+    /// and a new instance can take a device again: that one is stopped too.
+    /// Other failures can be the old owner letting go, so they end the tries
+    /// only after the last one. On the device queue.
+    private func openReleased(_ usbLocations: Set<UInt64>, stopped: Set<Int32>, attempt: Int,
+                              reply: @escaping (NSError?) -> Void) {
+        scan(force: true)
+        let failures = usbLocations.sorted().compactMap { openFailures[$0] }
+        guard !failures.isEmpty else {
+            reply(nil)
+            return
+        }
+        let restarted = Set(failures.compactMap(\.owner).filter { $0.isCameraService && !stopped.contains($0.pid) })
+        if !restarted.isEmpty {
+            log.notice("the camera service started again and took the device; stopping it again")
+            guard restarted.allSatisfy(stopCameraService) else {
+                reply(UsbOpenFailure.releaseFailed.nsError)
+                return
+            }
+        }
+        guard attempt < releaseAttempts else {
+            let cameraHeld = failures.contains { $0.owner?.isCameraService == true }
+            reply(cameraHeld ? UsbOpenFailure.releaseFailed.nsError : failures[0].nsError)
+            return
+        }
+        let stopped = stopped.union(restarted.map(\.pid))
+        queue.asyncAfter(deadline: .now() + releaseRetryDelay) {
+            self.openReleased(usbLocations, stopped: stopped, attempt: attempt + 1, reply: reply)
         }
     }
 
@@ -609,7 +686,7 @@ final class AgentService: NSObject, MtpAgentXPC {
             let id = try location.device.upload(fromFileDescriptor: source.fileDescriptor,
                                                 storageID: location.storageID, parent: parent,
                                                 name: name, size: size, progress: Self.transferProgress(progress))
-            location.open.owners[id] = location.storageID
+            location.open.remember(id, on: location.storageID)
             return id
         }) { result in
             if case .failure = result { try? source.close() }
@@ -622,7 +699,7 @@ final class AgentService: NSObject, MtpAgentXPC {
         perform(key, "createFolder in \(parent)", { (location: Location) -> UInt32 in
             try location.checkNameFree(name, in: parent)
             let id = try location.device.createFolder(name: name, storageID: location.storageID, parent: parent)
-            location.open.owners[id] = location.storageID
+            location.open.remember(id, on: location.storageID)
             return id
         }, reply: Self.idReply(reply))
     }

@@ -11,24 +11,32 @@ enum UsbOpenFailure {
 
     /// `interfaceOwner` holds the interface itself, which is enough to call the
     /// device busy. `deviceOwner` holds something above it, which counts only
-    /// when the error also says exclusive access.
+    /// when the interface has no owner and the error says exclusive access.
     static func error(for error: Error, interfaceOwner: UsbOwner?, deviceOwner: UsbOwner?,
                       ownPID: Int32) -> MtpError {
+        if interfaceOwner?.pid == ownPID { return heldByUs }
         let exclusive = codes(error).contains(exclusiveAccess)
-        let owner = [interfaceOwner, exclusive ? deviceOwner : nil]
-            .compactMap { $0 }.first { $0.pid != ownPID }
-        guard exclusive || owner != nil else {
-            return MtpError(.noDevice, "Couldn't open the USB interface: \(error.localizedDescription)")
-        }
-        return busy(owner)
+        let owner = interfaceOwner ?? (exclusive ? deviceOwner : nil)
+        guard exclusive || owner != nil else { return couldNotOpen }
+        return busy(owner?.pid == ownPID ? nil : owner)
     }
+
+    /// The open failed for a reason other than another process holding it.
+    static let couldNotOpen = MtpError(.noDevice,
+        "Found a device but couldn't open it. Unlock it, choose File transfer, "
+        + "then disconnect the device and connect it again.")
+
+    /// An earlier session of this helper still holds the interface.
+    static let heldByUs = MtpError(.deviceBusy,
+        "MtpMount is still holding this device from an earlier connection. "
+        + "Disconnect the device, then connect it again.")
 
     static func busy(_ owner: UsbOwner?) -> MtpError {
         guard let owner else {
             return MtpError(.deviceBusy,
                 "Found a device but couldn't open it. Another app is probably using it (Image Capture, "
                 + "Android File Transfer, OpenMTP or the device maker's sync app). Quit that app, "
-                + "then reconnect the device.")
+                + "then disconnect the device and connect it again.")
         }
         if owner.isCameraService {
             return MtpError(.deviceBusy,
@@ -36,18 +44,19 @@ enum UsbOpenFailure {
                 + "open it. Open MtpMount and click Release Device.",
                 owner: owner)
         }
-        return MtpError(.deviceBusy, "\(owner.name) is using the device. Quit it, then reconnect the device.",
+        return MtpError(.deviceBusy,
+                        "\(owner.name) is using the device. Quit it, then disconnect the device and connect it again.",
                         owner: owner)
     }
 
     /// The camera service was stopped but the device is still held, or it
     /// couldn't be stopped.
     static let releaseFailed = MtpError(.deviceBusy,
-        "Couldn't release the device. Disconnect it, then connect it again.")
+        "Couldn't release the device. Disconnect the device, then connect it again.")
 
     /// The codes of `error` and of every error under it. The cap guards
     /// against a chain that loops.
-    private static func codes(_ error: Error) -> [Int32] {
+    static func codes(_ error: Error) -> [Int32] {
         var result: [Int32] = []
         var current: NSError? = error as NSError
         while let e = current, result.count < 8 {

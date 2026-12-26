@@ -123,12 +123,14 @@ final class USBTransport: PTPTransport {
         } catch {
             let interfaceOwner = Self.exclusiveOwner(service, inParents: false)
             let deviceOwner = Self.exclusiveOwner(service, inParents: true)
-            let failure = UsbOpenFailure.error(for: error, interfaceOwner: interfaceOwner, deviceOwner: deviceOwner,
-                                               ownPID: getpid())
-            if let owner = failure.owner {
-                log.notice("USB interface held by \(owner.name, privacy: .public) (pid \(owner.pid))")
-            }
-            throw failure
+            let codes = UsbOpenFailure.codes(error).map { String(format: "0x%08X", UInt32(bitPattern: $0)) }
+            log.notice("""
+                opening the USB interface failed (\(codes.joined(separator: " < "), privacy: .public)); \
+                interface owner: \(interfaceOwner.map { "\($0.name) pid \($0.pid)" } ?? "none", privacy: .public), \
+                device owner: \(deviceOwner.map { "\($0.name) pid \($0.pid)" } ?? "none", privacy: .public)
+                """)
+            throw UsbOpenFailure.error(for: error, interfaceOwner: interfaceOwner, deviceOwner: deviceOwner,
+                                       ownPID: getpid())
         }
 
         var bulkInAddress: Int?, bulkOutAddress: Int?, interruptAddress: Int?
@@ -152,7 +154,8 @@ final class USBTransport: PTPTransport {
         }
         guard let bulkInAddress, let bulkOutAddress else {
             interface.destroy()
-            throw MtpError(.noDevice, "The USB interface has no bulk endpoints.")
+            log.error("the MTP interface has no bulk endpoints")
+            throw UsbOpenFailure.couldNotOpen
         }
         let opened = interface   // a local, so the closure below doesn't capture self early
         do {
@@ -161,7 +164,8 @@ final class USBTransport: PTPTransport {
             interruptIn = try interruptAddress.map { try opened.copyPipe(withAddress: $0) }
         } catch {
             interface.destroy()
-            throw MtpError(.noDevice, "Couldn't open the USB endpoints: \(error.localizedDescription)")
+            log.error("opening the USB endpoints failed: \(error.localizedDescription, privacy: .public)")
+            throw UsbOpenFailure.couldNotOpen
         }
         maxPacketSize = max(packet, 64)
         drainStaleInput()

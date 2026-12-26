@@ -15,6 +15,10 @@ final class FakeBus: MtpBus {
     var onOpen: ((RawDeviceInfo) -> Void)?
     /// Locations holding a camera (released at once as "not a file device").
     var cameras: Set<UInt64> = []
+    /// Locations whose open fails with this error.
+    var failures: [UInt64: MtpError] = [:]
+    /// When set, `detect` fails with it.
+    var detectError: MtpError?
 
     @discardableResult
     func attach(_ device: FakeDevice) -> FakeDevice {
@@ -29,6 +33,7 @@ final class FakeBus: MtpBus {
 
     func detect() throws -> [RawDeviceInfo] {
         detectCount += 1
+        if let detectError { throw detectError }
         return attached.map(\.info)
     }
 
@@ -47,6 +52,7 @@ final class FakeBus: MtpBus {
                                        ownPID: getpid())
         }
         guard !cameras.contains(info.location) else { throw MtpError(.notFileDevice, device.name) }
+        if let failure = failures[info.location] { throw failure }
         device.isOpen = true
         device.alive = true
         return device

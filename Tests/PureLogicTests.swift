@@ -203,11 +203,28 @@ final class UsbOpenFailureTests: XCTestCase {
         XCTAssertEqual(failure(error).kind, .deviceBusy)
     }
 
-    func testALoopingChainEnds() {
+    func testUnrelatedChainIsNoDevice() {
         let error = NSError(domain: "x", code: -1)
-        let looping = NSError(domain: "x", code: -1, userInfo: [NSUnderlyingErrorKey: error])
-        let top = NSError(domain: "x", code: -1, userInfo: [NSUnderlyingErrorKey: looping])
+        let middle = NSError(domain: "x", code: -1, userInfo: [NSUnderlyingErrorKey: error])
+        let top = NSError(domain: "x", code: -1, userInfo: [NSUnderlyingErrorKey: middle])
         XCTAssertEqual(failure(top).kind, .noDevice)
+    }
+
+    /// `depth` errors, the last one exclusive access.
+    private func chain(depth: Int) -> NSError {
+        var error = NSError(domain: "x", code: Int(UsbOpenFailure.exclusiveAccess))
+        for _ in 1..<depth { error = NSError(domain: "x", code: -1, userInfo: [NSUnderlyingErrorKey: error]) }
+        return error
+    }
+
+    func testExclusiveAccessDeepInTheChain() {
+        XCTAssertEqual(failure(chain(depth: 8)).kind, .deviceBusy)
+        XCTAssertEqual(failure(chain(depth: 9)).kind, .noDevice, "the search stops, so a loop ends")
+    }
+
+    func testExclusiveAccessAsAPositiveCode() {
+        let error = NSError(domain: "IOUSBHostErrorDomain", code: 0xE000_02C5)
+        XCTAssertEqual(failure(error).kind, .deviceBusy)
     }
 
     func testInterfaceOwnerMakesItBusyWhateverTheCode() {
@@ -222,6 +239,8 @@ final class UsbOpenFailureTests: XCTestCase {
         XCTAssertEqual(failure(wrapped(-1), device: camerad).kind, .noDevice,
                        "an unrelated failure isn't blamed on the camera service")
         XCTAssertEqual(failure(wrapped(UsbOpenFailure.exclusiveAccess), device: camerad).owner, camerad)
+        XCTAssertEqual(failure(wrapped(UsbOpenFailure.exclusiveAccess), interface: openMTP, device: camerad).owner,
+                       openMTP, "the interface's own owner wins")
     }
 
     func testOtherOwnerIsNamedWithoutPid() {
@@ -232,10 +251,17 @@ final class UsbOpenFailureTests: XCTestCase {
     }
 
     func testOtherFailuresAreNoDevice() {
-        XCTAssertEqual(failure(wrapped(-1)).kind, .noDevice)
+        let e = failure(wrapped(-1))
+        XCTAssertEqual(e.kind, .noDevice)
+        XCTAssertFalse(e.message.contains("interface"), "no USB words for the user")
+    }
+
+    func testOwnClaimIsNotBlamedOnAnotherApp() {
         let own = UsbOwner(pid: 77, name: "mtpmount-agent")
-        XCTAssertEqual(failure(wrapped(-1), interface: own, ownPID: 77).kind, .noDevice,
-                       "the agent's own claim isn't another app")
+        let e = failure(wrapped(UsbOpenFailure.exclusiveAccess), interface: own, device: camerad, ownPID: 77)
+        XCTAssertEqual(e.kind, .deviceBusy)
+        XCTAssertNil(e.owner, "no Release Device for the camera service")
+        XCTAssertEqual(e.message, UsbOpenFailure.heldByUs.message)
     }
 
     func testOwnerRoundTripsAndOldOverviewsDecode() throws {

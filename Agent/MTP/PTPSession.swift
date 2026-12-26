@@ -281,8 +281,8 @@ final class NativeMtpDevice: MtpDevice {
                 .first { !$0.isEmpty }
             let fallback: String
             switch info.storageType {
-            case 1, 3: fallback = "Internal Storage"
-            case 2, 4: fallback = "Removable Storage"
+            case PTP.storageFixedROM, PTP.storageFixedRAM: fallback = "Internal Storage"
+            case PTP.storageRemovableROM, PTP.storageRemovableRAM: fallback = "Removable Storage"
             default: fallback = "Storage"
             }
             result.append(MtpStorage(id: id, name: label ?? fallback))

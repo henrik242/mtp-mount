@@ -75,6 +75,11 @@ enum PTP {
 
     /// Filesystem type of camera storage ("Design rule for Camera File system").
     static let filesystemDCF: UInt16 = 0x0003
+    /// StorageInfo StorageType values.
+    static let storageFixedROM: UInt16 = 0x0001
+    static let storageRemovableROM: UInt16 = 0x0002
+    static let storageFixedRAM: UInt16 = 0x0003
+    static let storageRemovableRAM: UInt16 = 0x0004
     static let associationGenericFolder: UInt16 = 0x0001
     /// "All storages" / "root of storage" as a handle, and "size unknown".
     static let all: UInt32 = 0xFFFF_FFFF
@@ -269,7 +274,7 @@ struct PTPStorageInfo: Equatable {
     var description: String
     var volumeLabel: String
 
-    init(storageType: UInt16 = 3, filesystemType: UInt16 = 2, accessCapability: UInt16 = 0,
+    init(storageType: UInt16 = PTP.storageFixedRAM, filesystemType: UInt16 = 2, accessCapability: UInt16 = 0,
          maxCapacity: UInt64 = 0, freeSpace: UInt64 = 0, description: String = "", volumeLabel: String = "") {
         self.storageType = storageType
         self.filesystemType = filesystemType

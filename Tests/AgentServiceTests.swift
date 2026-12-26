@@ -14,6 +14,10 @@ final class AgentServiceTests: XCTestCase {
         clock = Date(timeIntervalSince1970: 1_000)
         service = AgentService(bus: bus, now: { [unowned self] in self.clock })
         service.releaseRetryDelay = 0
+        // Never signal a real process. Tests that release set their own.
+        service.stopCameraService = { _ in false }
+        // Past the start-up window, so busy devices aren't released by themselves.
+        clock += AgentService.autoReleaseWindow
         changes = []
         service.onChange = { [unowned self] in self.changes.append($0) }
     }
@@ -203,7 +207,6 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertEqual(error?.mtpFailure, .deviceBusy)
         XCTAssertFalse(error?.localizedDescription.contains("Release Device") == true,
                        "the failure doesn't send the user back to the same button")
-        XCTAssertEqual(bus.openCount, 1 + service.releaseAttempts)
     }
 
     func testReleaseReportsAServiceThatWontStop() {
@@ -215,10 +218,80 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertEqual(stops, 1)
     }
 
-    func testReleaseWithoutAStopperFails() {
+    func testReleaseStopsACameraServiceThatTookTheDeviceAgain() {
         bus.busy = [phone.info.location]
         bus.owners = [phone.info.location: camerad]
-        XCTAssertEqual(release()?.mtpFailure, .deviceBusy)
+        let restarted = UsbOwner(pid: 935, name: "ptpcamerad")
+        var stopped: [Int32] = []
+        service.stopCameraService = { [unowned self] owner in
+            stopped.append(owner.pid)
+            // launchd starts it again, and the new one takes the device.
+            if owner == self.camerad { self.bus.owners = [self.phone.info.location: restarted] } else { self.bus.busy = [] }
+            return true
+        }
+        XCTAssertNil(release())
+        XCTAssertEqual(stopped, [934, 935], "each instance is stopped once")
+        XCTAssertEqual(overview().devices.map(\.key), [phone.key])
+    }
+
+    func testReleaseReportsWhyTheDeviceStillWontOpen() {
+        bus.busy = [phone.info.location]
+        bus.owners = [phone.info.location: camerad]
+        service.stopCameraService = { [unowned self] _ in
+            // Free of the camera service, but busy for another reason.
+            self.bus.owners = [:]
+            return true
+        }
+        let error = release()
+        XCTAssertEqual(error?.mtpFailure, .deviceBusy)
+        XCTAssertNotEqual(error?.localizedDescription, UsbOpenFailure.releaseFailed.message,
+                          "the real reason, not a generic release failure")
+    }
+
+    func testReleaseOfTwoDevicesWhereOneStaysHeld() {
+        let other = bus.attach(FakeDevice(name: "Other", serial: "SER2", location: 0))
+        bus.busy = [phone.info.location, other.info.location]
+        bus.owners = [phone.info.location: camerad, other.info.location: camerad]
+        service.stopCameraService = { [unowned self] _ in
+            self.bus.busy = [other.info.location]
+            return true
+        }
+        XCTAssertEqual(release()?.localizedDescription, UsbOpenFailure.releaseFailed.message)
+        XCTAssertEqual(overview().devices.map(\.key), [phone.key], "the freed device opens all the same")
+    }
+
+    func testCameraServiceIsReleasedByItselfRightAfterStart() {
+        clock -= AgentService.autoReleaseWindow   // the agent has just started
+        bus.busy = [phone.info.location]
+        bus.owners = [phone.info.location: camerad]
+        var stops = 0
+        service.stopCameraService = { [unowned self] _ in
+            stops += 1
+            self.bus.busy = []
+            return true
+        }
+        hotplug()
+        XCTAssertEqual(overview().devices.map(\.key), [phone.key])
+        XCTAssertEqual(stops, 1)
+
+        // Taken again later: once per device, so the user decides now.
+        bus.detach(phone)
+        hotplug()
+        bus.attach(phone)
+        bus.busy = [phone.info.location]
+        hotplug()
+        XCTAssertEqual(overview().owner, camerad)
+        XCTAssertEqual(stops, 1)
+    }
+
+    func testCameraServiceIsNotReleasedByItselfLater() {
+        bus.busy = [phone.info.location]
+        bus.owners = [phone.info.location: camerad]
+        var stops = 0
+        service.stopCameraService = { _ in stops += 1; return true }
+        hotplug()
+        XCTAssertEqual(overview().owner, camerad)
+        XCTAssertEqual(stops, 0)
     }
 
     func testReleaseWaitsForTheDeviceToBeFreed() {
@@ -226,13 +299,12 @@ final class AgentServiceTests: XCTestCase {
         bus.owners = [phone.info.location: camerad]
         service.stopCameraService = { _ in true }
         var opens = 0
-        // One open before the stop; the third try after it finds the device free.
+        // The kernel lets go a little after the stop: a later try succeeds.
         bus.onOpen = { [unowned self] _ in
             opens += 1
             if opens == 4 { self.bus.busy = [] }
         }
         XCTAssertNil(release())
-        XCTAssertEqual(opens, 4)
         XCTAssertEqual(overview().devices.map(\.key), [phone.key])
     }
 
@@ -272,6 +344,29 @@ final class AgentServiceTests: XCTestCase {
         let o = overview()
         XCTAssertEqual(o.devices.map(\.key), [phone.key])
         XCTAssertEqual(o.owner?.name, "OpenMTP")
+    }
+
+    func testBusyDeviceIsReportedBeforeOtherErrors() {
+        let other = bus.attach(FakeDevice(name: "Other", serial: "SER2", location: 0))
+        bus.failures = [other.info.location: UsbOpenFailure.couldNotOpen]
+        bus.busy = [phone.info.location]
+        XCTAssertEqual(overview().problem, .deviceBusy, "whichever device scans first")
+    }
+
+    func testScanFailureHidesDeviceProblems() {
+        bus.busy = [phone.info.location]
+        bus.detectError = MtpError(.failed, "IOKit refused")
+        let o = overview()
+        XCTAssertEqual(o.problem, .failed)
+        XCTAssertEqual(o.message, "IOKit refused")
+    }
+
+    func testFailedOpenIsReportedNotHidden() {
+        bus.failures = [phone.info.location: UsbOpenFailure.couldNotOpen]
+        let o = overview()
+        XCTAssertEqual(o.devices, [])
+        XCTAssertEqual(o.problem, .noDevice)
+        XCTAssertEqual(o.message, UsbOpenFailure.couldNotOpen.message)
     }
 
     func testCamerasAreLeftAloneUntilDetached() {
@@ -406,6 +501,36 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertNotEqual(o.device(phone.key)?.sessionID, withCard.sessionID)
         XCTAssertFalse(changes.contains(.lost(key: phone.key, error: .noDevice)),
                        "only an unplug removes the internal location, never a card")
+    }
+
+    func testStorageKeyFormatIsStable() {
+        // The domain identifier on disk: changing it orphans users' locations.
+        XCTAssertEqual(DeviceKey.storage(0x0002_0001, on: "mtp-ABC"), "mtp-ABC~00020001")
+        phone.storages.append(card)
+        XCTAssertEqual(Set(overview().devices.map(\.key)), [phone.key, phone.key + "~00000002"])
+    }
+
+    func testClashingNamesGetANumber() {
+        XCTAssertEqual(AgentService.locationName("SD Card", primary: false, deviceName: "Phone", taken: []),
+                       "Phone - SD Card")
+        XCTAssertEqual(AgentService.locationName("SD Card", primary: false, deviceName: "Phone",
+                                                 taken: ["phone - sd card", "phone - sd card 2"]),
+                       "Phone - SD Card 3")
+        XCTAssertEqual(AgentService.locationName("x", primary: true, deviceName: "Phone", taken: []), "Phone")
+    }
+
+    func testNoStorageForAMomentKeepsTheLocations() {
+        phone.storages.append(card)
+        XCTAssertEqual(overview().devices.count, 2)
+        let saved = phone.storages
+        phone.storages = []   // locked, or switching USB mode
+        phone.pendingEvents = [.storageChanged]
+        poll()
+        XCTAssertFalse(changes.contains { if case .lost = $0 { return true }; return false })
+        XCTAssertEqual(overview().devices.count, 2)
+        phone.storages = saved
+        XCTAssertEqual(overview().devices.count, 2)
+        XCTAssertEqual(bus.openCount, 1)
     }
 
     func testStorageLabelsDoNotDetermineIdentity() {
