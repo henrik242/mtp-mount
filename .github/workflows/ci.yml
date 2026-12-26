@@ -42,7 +42,8 @@ jobs:
         run: |
           xcodebuild -version && sw_vers
           # Releases come from this compiler: fail on an unexpected Xcode.
-          xcodebuild -version | head -1 | grep -q '^Xcode 27\.' || { echo "::error::Expected Xcode 27"; exit 1; }
+          XCODE="$(xcodebuild -version)"
+          [[ "${XCODE%%$'\n'*}" == "Xcode 27."* ]] || { echo "::error::Expected Xcode 27"; exit 1; }
       - name: Generate Xcode project
         run: xcodegen generate
       - name: Build (signing disabled)
@@ -55,11 +56,13 @@ jobs:
             build
       - name: Check minimum macOS
         run: scripts/check-min-os.sh build/Build/Products/Debug/MtpMount.app
+      # Ad-hoc signed: it can't reach its helper or load its Finder extension,
+      # so it is for the smoke test only. Pushes to main also get a signed build.
       - name: Pack app for the smoke test
         run: ditto -c -k --keepParent build/Build/Products/Debug/MtpMount.app MtpMount.zip
       - uses: actions/upload-artifact@v7
         with:
-          name: MtpMount-debug
+          name: MtpMount-unsigned-smoke
           path: MtpMount.zip
           retention-days: 3
       - name: Unit tests
@@ -81,7 +84,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: MtpMount-debug
+          name: MtpMount-unsigned-smoke
       - name: Unpack
         run: ditto -x -k MtpMount.zip . && sw_vers
       - name: Launch and stay up for 15s
@@ -109,29 +112,36 @@ jobs:
       - uses: actions/checkout@v7
       - run: shellcheck scripts/*.sh
 
-  # Decide whether the signed release job should run: only on a v* tag AND only
-  # when the signing secret is configured (so forks/PRs never attempt it).
+  # Decide whether the signed job runs, and for what. It needs the signing
+  # secret (so forks and PRs never attempt it), then either a v* tag (a
+  # release) or a push to main (a signed test build, kept as an artifact).
   gate:
-    name: Gate release
+    name: Gate signed build
     runs-on: ubuntu-latest
     outputs:
+      signed: ${{ steps.decide.outputs.signed }}
       release: ${{ steps.decide.outputs.release }}
     steps:
       - id: decide
         env:
           HAS_CERT: ${{ secrets.DEVELOPER_ID_CERT_P12_BASE64 != '' }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          IS_MAIN_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
-          if [ "$HAS_CERT" = "true" ] && [ "${{ startsWith(github.ref, 'refs/tags/v') }}" = "true" ]; then
-            echo "release=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "release=false" >> "$GITHUB_OUTPUT"
+          release=false; signed=false
+          if [ "$HAS_CERT" = "true" ]; then
+            [ "$IS_TAG" = "true" ] && release=true
+            { [ "$IS_TAG" = "true" ] || [ "$IS_MAIN_PUSH" = "true" ]; } && signed=true
           fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
 
-  # Signed + notarized DMG, attached to the GitHub Release. Uses secrets.
+  # Signed + notarized DMG. On a tag it is attached to the GitHub Release; on
+  # a push to main it is only uploaded as an artifact. Uses secrets.
   release:
     name: Signed notarized DMG
     needs: [build, smoke, shellcheck, gate]
-    if: needs.gate.outputs.release == 'true'
+    if: needs.gate.outputs.signed == 'true'
     runs-on: xcode-27
     permissions:
       contents: write # create/attach release assets
@@ -141,7 +151,8 @@ jobs:
         run: |
           xcodebuild -version && sw_vers
           # Releases come from this compiler: fail on an unexpected Xcode.
-          xcodebuild -version | head -1 | grep -q '^Xcode 27\.' || { echo "::error::Expected Xcode 27"; exit 1; }
+          XCODE="$(xcodebuild -version)"
+          [[ "${XCODE%%$'\n'*}" == "Xcode 27."* ]] || { echo "::error::Expected Xcode 27"; exit 1; }
       - name: Install tools
         run: brew install xcodegen
 
@@ -190,10 +201,28 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      # A tag builds its own version. A main build adds the commit, so each
+      # one has its own version and the app replaces a running older helper.
+      - name: Version
+        env:
+          RELEASE: ${{ needs.gate.outputs.release }}
+        run: |
+          set -euo pipefail
+          if [ "$RELEASE" = "true" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            BASE="$(awk -F'"' '/MARKETING_VERSION:/ {print $2}' project.yml)"
+            [ -n "$BASE" ] || { echo "::error::No MARKETING_VERSION in project.yml"; exit 1; }
+            VERSION="$BASE-${GITHUB_SHA::7}"
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Building $VERSION"
+
       - name: Build Release (signed)
         run: |
           xcodebuild -project MtpMount.xcodeproj -scheme MtpMount \
-            -configuration Release -derivedDataPath build-release build
+            -configuration Release -derivedDataPath build-release \
+            MARKETING_VERSION="$VERSION" build
           scripts/check-min-os.sh build-release/Build/Products/Release/MtpMount.app
 
       - name: Sign, notarize, DMG
@@ -204,17 +233,18 @@ jobs:
         run: |
           set -euo pipefail
           APP="build-release/Build/Products/Release/MtpMount.app"
-          VERSION="${GITHUB_REF_NAME#v}"
           ./scripts/bundle-and-sign.sh "$APP" --timestamp
           ./scripts/make-dmg.sh "$APP" "dist/MtpMount-$VERSION.dmg" --notarize
 
       - name: Upload DMG artifact
         uses: actions/upload-artifact@v7
         with:
-          name: MtpMount-dmg
+          name: MtpMount-${{ env.VERSION }}
           path: dist/*.dmg
+          retention-days: ${{ needs.gate.outputs.release == 'true' && 90 || 14 }}
 
       - name: Attach DMG to the release
+        if: needs.gate.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

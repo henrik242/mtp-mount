@@ -161,7 +161,7 @@ APP=build-release/Build/Products/Release/MtpMount.app
 scripts/bundle-and-sign.sh "$APP" --timestamp
 
 export NOTARY_KEY=/path/to/AuthKey_XXXX.p8 NOTARY_KEY_ID=XXXX NOTARY_ISSUER=<uuid>
-scripts/make-dmg.sh "$APP" dist/MtpMount-0.2.8.dmg --notarize
+scripts/make-dmg.sh "$APP" dist/MtpMount-0.3.0.dmg --notarize
 ```
 
 The result passes `spctl -a -t open --context context:primary-signature`.
@@ -174,11 +174,14 @@ if its Xcode isn't 27:
 - **build**: on every push/PR, an unsigned compile check (no secrets) that
   also checks every binary's minimum macOS against `project.yml`.
 - **smoke**: launches that build on `macos-26`, an older OS, and fails if it
-  crashes.
-- **release**: on a `v*` tag, builds Release, runs both scripts, and attaches
-  the signed, notarized, stapled DMG to the GitHub Release. It runs only when
-  the signing secrets are present and imports them into a temporary keychain
-  that is deleted afterward.
+  crashes. Its artifact, `MtpMount-unsigned-smoke`, is ad-hoc signed and can't
+  reach its helper or load its Finder extension: don't install it.
+- **release**: builds Release, runs both scripts, and makes a signed,
+  notarized, stapled DMG. On a `v*` tag it attaches the DMG to the GitHub
+  Release. On a push to `main` it keeps the DMG as an artifact,
+  `MtpMount-<version>-<commit>`, for 14 days, so you can test a build without
+  a release. It runs only when the signing secrets are present and imports
+  them into a temporary keychain that is deleted afterward.
 
 | Secret | What |
 | --- | --- |
