@@ -350,7 +350,8 @@ final class AgentServiceTests: XCTestCase {
 
     private let card = MtpStorage(id: 2, name: "SD Card")
     private var cardKey: String { DeviceKey.storage(card.id, on: phone.key) }
-    private var internalKey: String { DeviceKey.storage(1, on: phone.key) }
+    /// Internal storage (the lowest storage ID) keeps the device's own key.
+    private var internalKey: String { phone.key }
 
     func testLocationsShareOneSessionAndCloseTogether() throws {
         phone.storages.append(card)
@@ -360,14 +361,13 @@ final class AgentServiceTests: XCTestCase {
         let local = try XCTUnwrap(first.device(internalKey))
         let sd = try XCTUnwrap(first.device(cardKey))
         XCTAssertEqual(first.devices.count, 2)
-        XCTAssertEqual(local.name, "Fake Phone — Internal Storage")
-        XCTAssertEqual(sd.name, "Fake Phone — SD Card")
+        XCTAssertEqual(local.name, "Fake Phone")
+        XCTAssertEqual(sd.name, "Fake Phone - SD Card")
         XCTAssertEqual(local.sessionID, sd.sessionID)
         XCTAssertTrue(changes.contains(.opened(local)))
         XCTAssertTrue(changes.contains(.opened(sd)))
         XCTAssertEqual(list(key: internalKey).entries?.map(\.name), ["DCIM"])
         XCTAssertEqual(list(key: cardKey).entries?.map(\.name), ["Music"])
-        XCTAssertEqual(list().error?.mtpFailure, .noDevice, "An old device key must not pick an arbitrary area")
         XCTAssertEqual(bus.openCount, 1)
 
         phone.alive = false
@@ -381,6 +381,31 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertEqual(overview().device(cardKey)?.name, sd.name)
         XCTAssertNotEqual(overview().device(cardKey)?.sessionID, sd.sessionID)
         XCTAssertEqual(list(key: internalKey).entries?.map(\.name), ["DCIM"])
+    }
+
+    func testInternalStorageKeepsItsLocationWhetherOrNotACardIsIn() throws {
+        phone.storages.append(card)
+        let withCard = try XCTUnwrap(overview().device(phone.key))
+        XCTAssertEqual(withCard.name, phone.name, "the same location as before cards were supported")
+
+        bus.detach(phone)
+        hotplug()
+        phone.storages = [MtpStorage(id: 1, name: "Internal Storage")]
+        bus.attach(phone)
+        hotplug()
+        XCTAssertEqual(overview().devices.map(\.key), [phone.key])
+
+        bus.detach(phone)
+        hotplug()
+        phone.storages = [card, MtpStorage(id: 1, name: "Internal Storage")]   // reported in another order
+        bus.attach(phone)
+        hotplug()
+        let o = overview()
+        XCTAssertEqual(Set(o.devices.map(\.key)), [phone.key, cardKey])
+        XCTAssertEqual(o.device(phone.key)?.name, withCard.name)
+        XCTAssertNotEqual(o.device(phone.key)?.sessionID, withCard.sessionID)
+        XCTAssertFalse(changes.contains(.lost(key: phone.key, error: .noDevice)),
+                       "only an unplug removes the internal location, never a card")
     }
 
     func testStorageLabelsDoNotDetermineIdentity() {
@@ -434,7 +459,7 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertEqual(list(key: cardKey).error?.mtpFailure, .noDevice)
         phone.storages.append(MtpStorage(id: card.id, name: "New Card"))
         let replacement = try XCTUnwrap(overview().device(cardKey))
-        XCTAssertEqual(replacement.name, "Fake Phone — New Card")
+        XCTAssertEqual(replacement.name, "Fake Phone - New Card")
         XCTAssertEqual(replacement.sessionID, original.sessionID)
         XCTAssertEqual(changeSet(since: original.changeSeq, key: cardKey).set?.expired, true)
         XCTAssertNil(list(key: internalKey).error)

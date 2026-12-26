@@ -95,9 +95,11 @@ final class AgentService: NSObject, MtpAgentXPC {
         let raw: RawDeviceInfo
         let device: MtpDevice
         let sessionID: String
-        /// Keep the existing domain for a device opened with just one area,
-        /// even if a card is inserted later. Never redirect it to another ID.
-        let singleStorageID: UInt32?
+        /// The area that keeps the device's own key and name: the lowest
+        /// storage ID at open, which is internal storage on Android. A card
+        /// that is present or not at connect time doesn't move it, so its
+        /// Finder location, cache and pending uploads stay put.
+        let primaryStorageID: UInt32?
         /// ObjectRemoved carries only a handle. Remember which storage Finder
         /// saw it on, without caching any file metadata.
         var owners: [UInt32: UInt32] = [:]
@@ -111,7 +113,7 @@ final class AgentService: NSObject, MtpAgentXPC {
             self.raw = raw
             self.device = device
             self.sessionID = sessionID
-            singleStorageID = device.storages.count == 1 ? device.storages.first?.id : nil
+            primaryStorageID = device.storages.map(\.id).min()
         }
 
         func record(_ change: Change) {
@@ -203,11 +205,11 @@ final class AgentService: NSObject, MtpAgentXPC {
         let deviceName = open.device.deviceName() ?? "MTP Device"
         var names = Set(locations(for: open).map { $0.name.lowercased() })
         for storage in storages {
-            let single = storage.id == open.singleStorageID
-            let key = single ? open.key : DeviceKey.storage(storage.id, on: open.key)
+            let primary = storage.id == open.primaryStorageID
+            let key = primary ? open.key : DeviceKey.storage(storage.id, on: open.key)
             guard locations[key] == nil else { continue }
             let label = storage.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-            var name = single ? deviceName : "\(deviceName) — \(label)"
+            var name = primary ? deviceName : "\(deviceName) - \(label)"
             if names.contains(name.lowercased()) {
                 name += String(format: " (%08X)", storage.id)
             }
@@ -541,14 +543,14 @@ final class AgentService: NSObject, MtpAgentXPC {
 
     /// Open the devices at `locations` once the kernel lets go of them, which
     /// is shortly after the camera service exits. On the device queue.
-    private func openReleased(_ locations: Set<UInt64>, attempt: Int, reply: @escaping (NSError?) -> Void) {
+    private func openReleased(_ usbLocations: Set<UInt64>, attempt: Int, reply: @escaping (NSError?) -> Void) {
         scan(force: true)
-        let stillHeld = locations.contains { problems[$0]?.kind == .deviceBusy }
+        let stillHeld = usbLocations.contains { problems[$0]?.kind == .deviceBusy }
         if !stillHeld {
             reply(nil)
         } else if attempt < releaseAttempts {
             queue.asyncAfter(deadline: .now() + releaseRetryDelay) {
-                self.openReleased(locations, attempt: attempt + 1, reply: reply)
+                self.openReleased(usbLocations, attempt: attempt + 1, reply: reply)
             }
         } else {
             reply(UsbOpenFailure.releaseFailed.nsError)

@@ -43,7 +43,7 @@ and folders. Changes made on the device while it's connected show up in Finder
 within a few seconds.
 
 - If a device reports several storage areas, Finder shows them side by side
-  as **Phone — Internal Storage** and **Phone — SD Card**, for example.
+  as **Phone** (internal storage) and **Phone - SD Card**, for example.
   Open either location in Finder or choose **Show in Finder** beside it in
   MtpMount. Both stay connected, so you can copy files between them.
 - You can connect several devices at once. Unplugging a device removes its
@@ -106,9 +106,10 @@ uncached). Downloads stream the object (`GetObject`/`GetPartialObject`) into a
 file descriptor the extension passes over XPC; uploads do the reverse with
 `SendObject`. Progress and cancellation travel as `NSProgress`.
 
-Each storage area gets a File Provider domain. Devices with one area keep
-their device name and USB serial key. For devices with several areas, the
-helper adds the storage label to the name and the MTP storage ID to the key.
+Each storage area gets a File Provider domain. The area with the lowest MTP
+storage ID (internal storage on Android) keeps the device name and USB serial
+key, whether or not a card is in. Each other area adds its storage label to the
+name and its MTP storage ID to the key.
 All areas on a device share one USB session, with requests processed in order.
 The helper watches USB hotplug via IOKit and storage changes via MTP. It adds
 and removes domains as needed, launching the app in the background with
