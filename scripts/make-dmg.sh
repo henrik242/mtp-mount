@@ -4,7 +4,9 @@
 # Build a distributable disk image from a signed MtpMount.app: a compressed
 # DMG containing the app plus an /Applications drag-install target, signed with
 # Developer ID and (optionally) notarized + stapled so it passes Gatekeeper
-# offline when downloaded.
+# offline when downloaded. With --notarize the app is notarized and stapled on
+# its own first, because Homebrew copies it out of the DMG and the DMG's ticket
+# stays behind; then the DMG is notarized and stapled.
 #
 # Usage:
 #   scripts/make-dmg.sh <app> [out.dmg] [--notarize]
@@ -46,10 +48,36 @@ fi
 [ -n "${SIGN_IDENTITY:-}" ] || die "no signing identity; set SIGN_IDENTITY"
 VOLNAME="${VOLNAME:-$(basename "$APP" .app)}"
 
+# Submit a file to the notary service and wait for the result.
+notarize() {
+    if [ -n "${NOTARY_PROFILE:-}" ]; then
+        xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait
+    else
+        xcrun notarytool submit "$1" \
+            --key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --wait
+    fi
+}
+if [ "$NOTARIZE" -eq 1 ] && [ -z "${NOTARY_PROFILE:-}" ] \
+    && { [ -z "${NOTARY_KEY:-}" ] || [ -z "${NOTARY_KEY_ID:-}" ] || [ -z "${NOTARY_ISSUER:-}" ]; }; then
+    die "--notarize needs NOTARY_PROFILE or NOTARY_KEY/NOTARY_KEY_ID/NOTARY_ISSUER"
+fi
+
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
+STAGED_APP="$STAGE/$(basename "$APP")"
 # ditto preserves signatures, xattrs and symlinks inside the bundle.
-ditto "$APP" "$STAGE/$(basename "$APP")"
+ditto "$APP" "$STAGED_APP"
+
+if [ "$NOTARIZE" -eq 1 ]; then
+    echo "==> Notarizing the app (waits for Apple)"
+    ZIP="$(mktemp -d)/$(basename "$APP" .app).zip"
+    ditto -c -k --keepParent "$STAGED_APP" "$ZIP"
+    notarize "$ZIP"
+    rm -rf "$(dirname "$ZIP")"
+    echo "==> Stapling the app"
+    xcrun stapler staple "$STAGED_APP"
+    xcrun stapler validate "$STAGED_APP"
+fi
 ln -s /Applications "$STAGE/Applications"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cp "$REPO/LICENSE" "$STAGE/LICENSE.txt"
@@ -64,15 +92,8 @@ codesign --force --sign "$SIGN_IDENTITY" --timestamp "$OUT"
 
 if [ "$NOTARIZE" -eq 1 ]; then
     echo "==> Notarizing the DMG (waits for Apple)"
-    if [ -n "${NOTARY_PROFILE:-}" ]; then
-        xcrun notarytool submit "$OUT" --keychain-profile "$NOTARY_PROFILE" --wait
-    elif [ -n "${NOTARY_KEY:-}" ] && [ -n "${NOTARY_KEY_ID:-}" ] && [ -n "${NOTARY_ISSUER:-}" ]; then
-        xcrun notarytool submit "$OUT" \
-            --key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" --wait
-    else
-        die "--notarize needs NOTARY_PROFILE or NOTARY_KEY/NOTARY_KEY_ID/NOTARY_ISSUER"
-    fi
-    echo "==> Stapling"
+    notarize "$OUT"
+    echo "==> Stapling the DMG"
     xcrun stapler staple "$OUT"
 fi
 
@@ -81,6 +102,13 @@ codesign -dv "$OUT" 2>&1 | grep -iE "Authority=Developer ID|Timestamp" | head -2
 if [ "$NOTARIZE" -eq 1 ]; then
     # A notarized release must pass Gatekeeper; fail the build if it doesn't.
     spctl -a -t open --context context:primary-signature -vv "$OUT"
+    # The app inside must carry its own ticket (see the top of this file).
+    MNT="$(mktemp -d)"
+    hdiutil attach -nobrowse -readonly -mountpoint "$MNT" "$OUT" >/dev/null
+    STAPLED=0
+    xcrun stapler validate "$MNT/$(basename "$APP")" && STAPLED=1
+    hdiutil detach -quiet "$MNT"
+    [ "$STAPLED" -eq 1 ] || die "the app in $OUT has no stapled ticket"
 else
     echo "    (not notarized: Gatekeeper check skipped)"
 fi

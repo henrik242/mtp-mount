@@ -149,7 +149,9 @@ auto-detect the Developer ID identity.
   Config: `SIGN_IDENTITY`, `AGENT_NAME`.
 - `scripts/make-dmg.sh <app> [out.dmg] [--notarize]` builds a compressed DMG
   with an `/Applications` drag target, signs it, and optionally notarizes and
-  staples it. Config: `SIGN_IDENTITY`, `VOLNAME`, and either `NOTARY_PROFILE`
+  staples it. With `--notarize` it first notarizes and staples the app on its
+  own: Homebrew copies the app out of the DMG, and without its own ticket the
+  first launch depends on an online lookup. Config: `SIGN_IDENTITY`, `VOLNAME`, and either `NOTARY_PROFILE`
   (a `notarytool store-credentials` profile) or `NOTARY_KEY` + `NOTARY_KEY_ID`
   + `NOTARY_ISSUER` (an ASC API key).
 
