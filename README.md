@@ -87,6 +87,9 @@ within a few seconds.
   to the issue.
 - **"The MtpMount helper isn't running"**: **Settings → Reinstall helper**.
 - **Finder shows stale contents**: **Settings → Refresh Finder**.
+- **A folder shows as an app and won't open**: macOS treats a folder whose
+  name ends in `.app` as an application (common in `Android/data`), and hides
+  the `.app`. Right-click it and choose **Show Package Contents**.
 
 ### Uninstall
 
