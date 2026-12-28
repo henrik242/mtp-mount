@@ -27,7 +27,8 @@ uploads:
 - [ ] Open Image Capture / Android File Transfer / a vendor sync app first, then plug in: app shows "in use by another app" with the hint and the app's name; quitting that app and replugging recovers
 - [ ] `ptpcamerad` holds the phone (`ioreg -r -c IOUSBHostInterface -l -w0 | grep UsbExclusiveOwner`): app shows "The macOS camera service is using a device"; Release Device opens the phone, a second mounted device keeps working meanwhile, and `ptpcamerad` comes back without taking it
 - [ ] With `ptpcamerad` running, switch a connected phone from Charging to File transfer: MtpMount opens it (the new MTP interface is noticed without a replug)
-- [ ] After a release, unplug and replug the phone: note whether `ptpcamerad` claims it again, and that Release Device still works if it does
+- [ ] Unplug and replug a phone MtpMount has opened before: if `ptpcamerad` claims it, MtpMount releases it by itself (log: "the camera service took ...; releasing it")
+- [ ] Plug in a phone MtpMount has never opened while `ptpcamerad` claims it: the app offers Release Device, and nothing is released without a click
 - [ ] Release Device that fails (the device stays held): the error shows under the button, in the window and in the menu bar
 - [ ] Reset Locations or Reinstall Helper with the phone connected: `ptpcamerad` may take it while the helper restarts; MtpMount releases it by itself and the location comes back
 - [ ] Only the parent device node is held, not the interface: note whether the app offers Release Device, and whether it works

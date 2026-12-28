@@ -15,6 +15,7 @@ Requires an Apple Silicon Mac on macOS 14 Sonoma or later.
 ```sh
 brew install --cask henrik242/brew/mtp-mount
 ```
+<sub>([cask](https://github.com/henrik242/homebrew-brew/blob/main/Casks/mtp-mount.rb))</sub>
 
 Or download `MtpMount-x.y.z.dmg` from [Releases](../../releases/latest) and
 drag **MtpMount** to **Applications** (it must run from there).
@@ -64,9 +65,11 @@ within a few seconds.
   Device** in MtpMount. This stops the service and opens the device. It also
   stops imports in Photos and Image Capture. macOS starts the service again
   by itself, and it usually leaves the device alone after that. If the device
-  is still held, disconnect it and connect it again. When the service takes a
-  device while the helper restarts (after an update or a Reset), MtpMount
-  releases it by itself. To see which process holds a device, run
+  is still held, disconnect it and connect it again. MtpMount releases a device by
+  itself when the service takes it while the helper restarts (after an update
+  or a Reset), or when MtpMount has opened that device before. To import
+  photos from a phone, choose "Photos" (PTP) on the phone: MtpMount leaves it
+  alone then. To see which process holds a device, run
   `ioreg -r -c IOUSBHostInterface -l -w0 | grep UsbExclusiveOwner`.
 - **"No device connected"** although it's plugged in: use a data cable (not
   charge-only), unlock the device, choose **File transfer** on a phone, and

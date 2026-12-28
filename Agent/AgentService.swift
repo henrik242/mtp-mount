@@ -20,7 +20,8 @@ final class AgentService: NSObject, MtpAgentXPC {
     static let journalLimit = 5_000
     /// The camera service takes the interface while the helper restarts (an
     /// update, Reset). Devices it holds this soon after start were most likely
-    /// ours a moment ago, so they are released without a click, once each.
+    /// ours a moment ago, so they are released without a click. So are devices
+    /// the helper opened before (`knownDevices`). Once per attachment.
     static let autoReleaseWindow: TimeInterval = 30
 
     private let queue: DispatchQueue
@@ -32,16 +33,20 @@ final class AgentService: NSObject, MtpAgentXPC {
     /// Distinguishes this agent process, so session ids never repeat across restarts.
     private let instance = UUID().uuidString.prefix(8)
     private let started: Date
+    /// USB locations released without a click since the device was attached.
     private var autoReleased: Set<UInt64> = []
     private var epoch = 0
     private var lastScan: Date?
+    /// What the last scan found attached.
+    private var lastAttached: [RawDeviceInfo] = []
     /// Why the last scan couldn't list devices, if it couldn't.
     private var scanProblem: MtpError?
     /// Why the last scan couldn't open each attached device, by USB location.
     private var openFailures: [UInt64: MtpError] = [:]
-    /// The failure last logged for each USB location. A held device fails on
-    /// every scan; it is logged when the reason changes, not each time.
-    private var loggedFailures: [UInt64: String] = [:]
+    /// The failures logged for each USB location since it last opened. A held
+    /// device fails on every scan, sometimes for two reasons in turn; each
+    /// reason is logged once.
+    private var loggedFailures: [UInt64: Set<String>] = [:]
     /// The problem to report: a scan failure, else a device the camera
     /// service holds (so the app offers to release it), else any busy device,
     /// else any other.
@@ -71,6 +76,9 @@ final class AgentService: NSObject, MtpAgentXPC {
     var onUnsafeClose: (() -> Void)?
     /// Stops the macOS camera service holding a device; true if it was signalled.
     var stopCameraService: (UsbOwner) -> Bool = { CameraService.stop($0) }
+    /// Devices the helper has opened. The camera service is stopped for them
+    /// on each attach. In memory unless the caller gives it storage.
+    var knownDevices = KnownDevices(defaults: nil)
     /// How many times to try to open a device the camera service let go of.
     var releaseAttempts = 8
     /// The wait between those tries.
@@ -276,6 +284,7 @@ final class AgentService: NSObject, MtpAgentXPC {
             scanProblem = MtpError(error)
             return
         }
+        lastAttached = attached
         let attachedLocations = Set(attached.map(\.location))
         // Re-read the descriptors of devices we left to Image Capture as PTP
         // cameras (cheap, no open). One that no longer looks like a camera --
@@ -289,6 +298,7 @@ final class AgentService: NSObject, MtpAgentXPC {
         }
         ignored = ignored.filter { attachedLocations.contains($0.key) }
         loggedFailures = loggedFailures.filter { attachedLocations.contains($0.key) }
+        autoReleased = autoReleased.intersection(attachedLocations)
         ptpCameras = ptpCameras.intersection(attachedLocations)
         let openLocations = Set(devices.values.map(\.raw.location))
         for raw in attached where !openLocations.contains(raw.location) && ignored[raw.location] == nil {
@@ -312,8 +322,7 @@ final class AgentService: NSObject, MtpAgentXPC {
                     continue
                 }
                 openFailures[raw.location] = e
-                if loggedFailures[raw.location] != e.message {
-                    loggedFailures[raw.location] = e.message
+                if loggedFailures[raw.location, default: []].insert(e.message).inserted {
                     log.error("opening \(raw.logName, privacy: .public) failed: \(e.message, privacy: .public)")
                 }
                 continue
@@ -331,9 +340,10 @@ final class AgentService: NSObject, MtpAgentXPC {
             epoch += 1
             let open = OpenDevice(key: key, raw: raw, device: device, sessionID: "\(instance)-\(epoch)")
             devices[key] = open
+            knownDevices.remember(raw)
             syncLocations(open)
         }
-        autoReleaseAfterRestart()
+        autoRelease()
     }
 
     /// Devices the camera service holds, by USB location.
@@ -342,15 +352,21 @@ final class AgentService: NSObject, MtpAgentXPC {
     }
 
     /// See `autoReleaseWindow`.
-    private func autoReleaseAfterRestart() {
-        guard now().timeIntervalSince(started) < Self.autoReleaseWindow else { return }
-        let held = heldByCameraService().filter { !autoReleased.contains($0.key) }
+    private func autoRelease() {
+        let justStarted = now().timeIntervalSince(started) < Self.autoReleaseWindow
+        let rawByLocation = Dictionary(lastAttached.map { ($0.location, $0) }, uniquingKeysWith: { a, _ in a })
+        let held = heldByCameraService().filter { location, _ in
+            guard !autoReleased.contains(location) else { return false }
+            return justStarted || rawByLocation[location].map(knownDevices.contains) == true
+        }
         guard !held.isEmpty else { return }
         autoReleased.formUnion(held.keys)
-        log.notice("the camera service took \(held.count) device(s) while the helper started; releasing")
+        let names = held.keys.sorted().compactMap { rawByLocation[$0]?.logName }.joined(separator: ", ")
+        log.notice("the camera service took \(names, privacy: .public); releasing it")
         queue.async {
             self.release(held) { error in
-                if let error { log.notice("automatic release didn't open the device: \(error.localizedDescription, privacy: .public)") }
+                // The scans keep trying to open it, so this isn't final.
+                if let error { log.notice("the device isn't open yet after the automatic release: \(error.localizedDescription, privacy: .public)") }
             }
         }
     }
@@ -618,17 +634,19 @@ final class AgentService: NSObject, MtpAgentXPC {
             reply(UsbOpenFailure.releaseFailed.nsError)
             return
         }
-        openReleased(Set(held.keys), stopped: Set(owners.map(\.pid)), attempt: 1, reply: reply)
+        openReleased(Set(held.keys), stopped: Set(owners.map(\.pid)), attempt: 1, askedForAccess: false,
+                     reply: reply)
     }
 
     /// Open the devices at `usbLocations` once the kernel lets go of them,
     /// shortly after the camera service exits. launchd restarts the service,
     /// and a new instance can take a device again: that one is stopped too.
     /// Other failures can be the old owner letting go, so they end the tries
-    /// only after the last one. A device with no storage yet gets longer (see
-    /// `permissionAttempts`). On the device queue.
+    /// only after the last one. A device that reported no storage gets longer
+    /// (see `permissionAttempts`), also when the camera service takes it again
+    /// in between. On the device queue.
     private func openReleased(_ usbLocations: Set<UInt64>, stopped: Set<Int32>, attempt: Int,
-                              reply: @escaping (NSError?) -> Void) {
+                              askedForAccess: Bool, reply: @escaping (NSError?) -> Void) {
         scan(force: true)
         let failures = usbLocations.sorted().compactMap { openFailures[$0] }
         guard !failures.isEmpty else {
@@ -644,7 +662,8 @@ final class AgentService: NSObject, MtpAgentXPC {
             }
         }
         let waitingForPermission = failures.allSatisfy { $0 == .noStorage }
-        guard attempt < releaseAttempts + (waitingForPermission ? permissionAttempts : 0) else {
+        let askedForAccess = askedForAccess || failures.contains(.noStorage)
+        guard attempt < releaseAttempts + (askedForAccess ? permissionAttempts : 0) else {
             let cameraHeld = failures.contains { $0.owner?.isCameraService == true }
             reply(cameraHeld ? UsbOpenFailure.releaseFailed.nsError : failures[0].nsError)
             return
@@ -652,7 +671,8 @@ final class AgentService: NSObject, MtpAgentXPC {
         let stopped = stopped.union(restarted.map(\.pid))
         let delay = waitingForPermission ? permissionRetryDelay : releaseRetryDelay
         queue.asyncAfter(deadline: .now() + delay) {
-            self.openReleased(usbLocations, stopped: stopped, attempt: attempt + 1, reply: reply)
+            self.openReleased(usbLocations, stopped: stopped, attempt: attempt + 1,
+                              askedForAccess: askedForAccess, reply: reply)
         }
     }
 

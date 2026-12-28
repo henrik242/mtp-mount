@@ -305,14 +305,75 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertEqual(overview().devices.map(\.key), [phone.key])
         XCTAssertEqual(stops, 1)
 
-        // Taken again later: once per device, so the user decides now.
-        bus.detach(phone)
-        hotplug()
-        bus.attach(phone)
+    }
+
+    func testAutomaticReleaseRunsOncePerAttachment() {
+        clock -= AgentService.autoReleaseWindow
         bus.busy = [phone.info.location]
-        hotplug()
+        bus.owners = [phone.info.location: camerad]
+        var stops = 0
+        service.stopCameraService = { _ in stops += 1; return true }   // but it keeps the device
+        for _ in 1...3 {
+            hotplug()
+            _ = overview()
+        }
         XCTAssertEqual(overview().owner, camerad)
-        XCTAssertEqual(stops, 1)
+        XCTAssertEqual(stops, 1, "after that the user decides")
+    }
+
+    func testAKnownDeviceIsReleasedEachTimeItIsAttached() {
+        XCTAssertEqual(overview().devices.map(\.key), [phone.key])   // opened once: now known
+        var stops = 0
+        service.stopCameraService = { [unowned self] _ in
+            stops += 1
+            self.bus.busy = []
+            return true
+        }
+        for round in 1...2 {
+            bus.detach(phone)
+            hotplug()
+            phone = bus.attach(FakeDevice())
+            bus.busy = [phone.info.location]
+            bus.owners = [phone.info.location: camerad]
+            hotplug()
+            XCTAssertEqual(overview().devices.map(\.key), [phone.key])
+            XCTAssertEqual(stops, round)
+        }
+    }
+
+    func testKnownDevicesAreKeptAcrossRestarts() throws {
+        let suite = "no.synth.mtpmount.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        KnownDevices(defaults: defaults).remember(phone.info)
+        XCTAssertTrue(KnownDevices(defaults: defaults).contains(phone.info))
+        var other = phone.info
+        other.product &+= 1
+        XCTAssertFalse(KnownDevices(defaults: defaults).contains(other))
+    }
+
+    func testReleaseKeepsWaitingForAccessWhenTheCameraServiceTakesItInBetween() {
+        bus.busy = [phone.info.location]
+        bus.owners = [phone.info.location: camerad]
+        var pid: Int32 = camerad.pid
+        service.stopCameraService = { [unowned self] _ in
+            self.bus.busy = []
+            self.bus.failures = [self.phone.info.location: .noStorage]
+            return true
+        }
+        var opens = 0
+        bus.onOpen = { [unowned self] _ in
+            opens += 1
+            if opens == 4 {   // a new camera service takes it once more
+                pid += 1
+                self.bus.failures = [:]
+                self.bus.busy = [self.phone.info.location]
+                self.bus.owners = [self.phone.info.location: UsbOwner(pid: pid, name: UsbOwner.cameraService)]
+            }
+            if opens == service.releaseAttempts + 5 { self.bus.failures = [:] }
+        }
+        XCTAssertNil(release())
+        XCTAssertEqual(overview().devices.map(\.key), [phone.key])
     }
 
     func testCameraServiceIsNotReleasedByItselfLater() {

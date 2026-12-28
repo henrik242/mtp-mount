@@ -113,6 +113,7 @@ log.notice("mtpmount-agent \(MtpAgentConfig.bundleVersion, privacy: .public) sta
 
 let bus: MtpBus = NativeMtpBus()
 let service = AgentService(bus: bus)
+service.knownDevices = KnownDevices(defaults: .standard)   // the helper's domain is its bundle id
 
 // Device opened / changed on the device / lost: keep its domain and Finder in step.
 service.onChange = { Domains.handle($0) }

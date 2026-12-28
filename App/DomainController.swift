@@ -500,8 +500,10 @@ final class DomainController: ObservableObject {
         }
         NSApp.windows.forEach { $0.close() }
         // cfprefsd empties the file but leaves it behind.
-        _ = await Self.run("/usr/bin/defaults", ["delete", app])
-        try? FileManager.default.removeItem(at: library.appendingPathComponent("Preferences/\(app).plist"))
+        for domain in [app, MtpAgentConfig.agentLabel] {
+            _ = await Self.run("/usr/bin/defaults", ["delete", domain])
+            try? FileManager.default.removeItem(at: library.appendingPathComponent("Preferences/\(domain).plist"))
+        }
         await Self.unregisterFromSystem(Bundle.main.bundleURL)
     }
 
