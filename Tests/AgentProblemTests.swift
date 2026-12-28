@@ -24,3 +24,23 @@ final class AgentProblemTests: XCTestCase {
         XCTAssertFalse(AgentProblem.agentUnavailable.keepsLocations)
     }
 }
+
+final class AppLogTests: XCTestCase {
+    func testTidyDropsHeaderAndNoiseAndKeepsTheNewest() {
+        let output = """
+            Timestamp               Ty Process[PID:TID]
+            2026-12-28 10:48:19.240 I  MtpMount[1:2] [no.synth.mtpmount:app] agent bootstrap exit=0
+            2026-12-28 10:48:19.300 I  mtpmount-agent[3:4] [no.synth.mtpmount:agent] accepted XPC connection from pid 1
+
+            2026-12-28 10:48:25.975 I  mtpmount-agent[3:4] [no.synth.mtpmount:agent] opened Phone
+            """
+        let lines = AppLog.tidy(output).split(separator: "\n")
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertTrue(lines[0].hasSuffix("agent bootstrap exit=0"))
+        XCTAssertTrue(lines[1].hasSuffix("opened Phone"))
+        let many = (1...(AppLog.lineLimit + 5)).map { "line \($0)" }.joined(separator: "\n")
+        let kept = AppLog.tidy(many).split(separator: "\n")
+        XCTAssertEqual(kept.count, AppLog.lineLimit)
+        XCTAssertEqual(kept.last, "line \(AppLog.lineLimit + 5)")
+    }
+}

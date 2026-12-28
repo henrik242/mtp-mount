@@ -83,6 +83,14 @@ struct MtpMountApp: App {
                 .onAppear(perform: showWindowChrome)
                 .onDisappear(perform: hideWindowChromeWhenIdle)
         }
+
+        Window("MtpMount Log", id: "log") {
+            LogView()
+                .frame(minWidth: 560, minHeight: 360)
+                .onAppear(perform: showWindowChrome)
+                .onDisappear(perform: hideWindowChromeWhenIdle)
+        }
+        .defaultSize(width: 760, height: 480)
     }
 }
 
@@ -427,6 +435,7 @@ private struct DeviceRowView: View {
 
 private struct SettingsView: View {
     @EnvironmentObject var controller: DomainController
+    @Environment(\.openWindow) private var openWindow
     @State private var confirmReset = false
     @State private var confirmUninstall = false
 
@@ -439,6 +448,8 @@ private struct SettingsView: View {
                         .foregroundStyle(controller.agentLoaded ? Color.green : Color.secondary)
                 }
                 Button("Reinstall Helper") { Task { await controller.registerAgent(force: true) } }
+                Button("Show Log…") { openWindow(id: "log") }
+                    .help("What the app, the helper and the Finder extension logged recently.")
             }
             Section("Finder") {
                 Button("Refresh Finder") { Task { await controller.signalAll() } }
@@ -465,6 +476,58 @@ private struct SettingsView: View {
             Button("Uninstall", role: .destructive) { Task { await controller.uninstall() } }
             Button("Cancel", role: .cancel) { }
         }
+    }
+}
+
+// MARK: - Log
+
+/// Recent log lines of the app, the helper and the Finder extension, read with
+/// `log show`. Values the code doesn't mark public are shown as <private>.
+private struct LogView: View {
+    @State private var text = ""
+    @State private var loading = false
+    @State private var minutes = 60
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Picker("Show", selection: $minutes) {
+                    Text("Last 15 minutes").tag(15)
+                    Text("Last hour").tag(60)
+                    Text("Last day").tag(24 * 60)
+                }
+                .fixedSize()
+                Spacer()
+                if loading { ProgressView().controlSize(.small) }
+                Button("Refresh") { Task { await load() } }
+                    .disabled(loading)
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+                .disabled(text.isEmpty)
+            }
+            .padding(10)
+            Divider()
+            ScrollViewReader { proxy in
+                ScrollView([.vertical, .horizontal]) {
+                    Text(text.isEmpty && !loading ? "Nothing logged in this period." : text)
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .padding(10)
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .onChange(of: text) { proxy.scrollTo("end", anchor: .bottom) }
+            }
+        }
+        .task(id: minutes) { await load() }
+    }
+
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        text = await AppLog.recent(minutes: minutes)
     }
 }
 

@@ -98,6 +98,7 @@ targets:
     sources:
       - Tests
       - App/AgentProblem.swift
+      - App/AppLog.swift
       - Shared/MtpXPC.swift
       - Shared/Ids.swift
       - Agent/MtpDevice.swift
