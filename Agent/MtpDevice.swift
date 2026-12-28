@@ -21,6 +21,12 @@ struct MtpError: Error, CustomStringConvertible, Equatable {
 
     var description: String { message }
     var nsError: NSError { .mtp(kind, message) }
+
+    /// The session opened but no storage is there yet: the phone is locked,
+    /// not in file-transfer mode, or still asking the user to allow access.
+    static let noStorage = MtpError(.deviceBusy,
+        "The device didn't report any storage. Unlock it, and on a phone choose “File transfer” "
+        + "in the USB notification.")
 }
 
 /// Something the device reported on its own (MTP events), e.g. a photo taken

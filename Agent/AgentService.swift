@@ -72,6 +72,11 @@ final class AgentService: NSObject, MtpAgentXPC {
     var releaseAttempts = 8
     /// The wait between those tries.
     var releaseRetryDelay: TimeInterval = 0.25
+    /// A phone that the camera service let go of often asks the user to allow
+    /// access first, and reports no storage until then. How many more tries
+    /// it gets, and the wait between them.
+    var permissionAttempts = 15
+    var permissionRetryDelay: TimeInterval = 1
 
     enum DeviceChange: Equatable {
         case opened(DeviceStatus)
@@ -606,7 +611,8 @@ final class AgentService: NSObject, MtpAgentXPC {
     /// shortly after the camera service exits. launchd restarts the service,
     /// and a new instance can take a device again: that one is stopped too.
     /// Other failures can be the old owner letting go, so they end the tries
-    /// only after the last one. On the device queue.
+    /// only after the last one. A device with no storage yet gets longer (see
+    /// `permissionAttempts`). On the device queue.
     private func openReleased(_ usbLocations: Set<UInt64>, stopped: Set<Int32>, attempt: Int,
                               reply: @escaping (NSError?) -> Void) {
         scan(force: true)
@@ -623,13 +629,15 @@ final class AgentService: NSObject, MtpAgentXPC {
                 return
             }
         }
-        guard attempt < releaseAttempts else {
+        let waitingForPermission = failures.allSatisfy { $0 == .noStorage }
+        guard attempt < releaseAttempts + (waitingForPermission ? permissionAttempts : 0) else {
             let cameraHeld = failures.contains { $0.owner?.isCameraService == true }
             reply(cameraHeld ? UsbOpenFailure.releaseFailed.nsError : failures[0].nsError)
             return
         }
         let stopped = stopped.union(restarted.map(\.pid))
-        queue.asyncAfter(deadline: .now() + releaseRetryDelay) {
+        let delay = waitingForPermission ? permissionRetryDelay : releaseRetryDelay
+        queue.asyncAfter(deadline: .now() + delay) {
             self.openReleased(usbLocations, stopped: stopped, attempt: attempt + 1, reply: reply)
         }
     }

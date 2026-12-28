@@ -229,11 +229,7 @@ final class NativeMtpDevice: MtpDevice {
             let deviceName = name ?? (info.model.isEmpty ? nil : info.model)
 
             let storages = try Self.readStorages(session, deviceName: deviceName)
-            guard !storages.isEmpty else {
-                throw MtpError(.deviceBusy,
-                    "The device didn't report any storage. Unlock it, and on a phone choose “File transfer” "
-                    + "in the USB notification.")
-            }
+            guard !storages.isEmpty else { throw MtpError.noStorage }
             self.session = session
             self.info = info
             self.name = deviceName

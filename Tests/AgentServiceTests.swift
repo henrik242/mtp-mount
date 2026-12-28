@@ -14,6 +14,7 @@ final class AgentServiceTests: XCTestCase {
         clock = Date(timeIntervalSince1970: 1_000)
         service = AgentService(bus: bus, now: { [unowned self] in self.clock })
         service.releaseRetryDelay = 0
+        service.permissionRetryDelay = 0
         // Never signal a real process. Tests that release set their own.
         service.stopCameraService = { _ in false }
         // Past the start-up window, so busy devices aren't released by themselves.
@@ -246,6 +247,36 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertEqual(error?.mtpFailure, .deviceBusy)
         XCTAssertNotEqual(error?.localizedDescription, UsbOpenFailure.releaseFailed.message,
                           "the real reason, not a generic release failure")
+    }
+
+    func testReleaseWaitsForAPhoneAskingToAllowAccess() {
+        bus.busy = [phone.info.location]
+        bus.owners = [phone.info.location: camerad]
+        service.stopCameraService = { [unowned self] _ in
+            self.bus.busy = []
+            self.bus.failures = [self.phone.info.location: .noStorage]
+            return true
+        }
+        var opens = 0
+        // The user taps Allow after a while, past the usual tries.
+        bus.onOpen = { [unowned self] _ in
+            opens += 1
+            if opens == service.releaseAttempts + 5 { self.bus.failures = [:] }
+        }
+        XCTAssertNil(release())
+        XCTAssertEqual(overview().devices.map(\.key), [phone.key])
+    }
+
+    func testReleaseGivesUpOnAPhoneThatNeverAllowsAccess() {
+        bus.busy = [phone.info.location]
+        bus.owners = [phone.info.location: camerad]
+        service.stopCameraService = { [unowned self] _ in
+            self.bus.busy = []
+            self.bus.failures = [self.phone.info.location: .noStorage]
+            return true
+        }
+        XCTAssertEqual(release()?.localizedDescription, MtpError.noStorage.message)
+        XCTAssertEqual(bus.openCount, 1 + service.releaseAttempts + service.permissionAttempts)
     }
 
     func testReleaseOfTwoDevicesWhereOneStaysHeld() {
