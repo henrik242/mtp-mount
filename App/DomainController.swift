@@ -236,6 +236,8 @@ final class DomainController: ObservableObject {
     /// Set once we've reinstalled a stale helper, so we don't loop if the
     /// on-disk helper somehow stays out of date.
     private var staleHelperHandled = false
+    /// Refreshes in a row that couldn't reach a loaded helper.
+    private var unreachableCount = 0
 
     func refresh() async {
         if refreshing { return }
@@ -265,12 +267,26 @@ final class DomainController: ObservableObject {
         let agentResponsive: Bool
         var runningAgentVersion = ""
         switch overview {
-        case .failure:
+        case .failure(let error):
             attached = []
             agentResponsive = false
             ignoredDevices = []
             problem = .agentUnavailable
+            // A helper that runs but can't be reached: for example, its files
+            // were replaced while it ran (an update), so its signature no
+            // longer checks out. Only a fresh process fixes that.
+            await refreshAgentStatus()
+            unreachableCount = agentLoaded ? unreachableCount + 1 : 0
+            if unreachableCount >= 2, !staleHelperHandled {
+                staleHelperHandled = true
+                unreachableCount = 0
+                log.notice("the helper is loaded but can't be reached (\(Self.describe(error), privacy: .public)); reinstalling it")
+                await registerAgent(force: true)
+                Task { try? await Task.sleep(for: .seconds(1)); await refresh() }
+                return
+            }
         case .success(let o):
+            unreachableCount = 0
             attached = o.devices
             agentResponsive = true
             runningAgentVersion = o.agentVersion
