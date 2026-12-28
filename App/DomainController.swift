@@ -376,7 +376,7 @@ final class DomainController: ObservableObject {
         return rows.contains(where: \.needsEnabling)
     }
 
-    /// Troubleshooting: purge every domain of this provider, reinstall the
+    /// Settings: purge every domain of this provider, reinstall the
     /// helper and re-add domains for the attached devices.
     func reset() async {
         do {

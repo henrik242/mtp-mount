@@ -79,7 +79,7 @@ struct MtpMountApp: App {
         .commands { AppCommands(controller: appDelegate.controller) }
 
         Settings {
-            TroubleshootingView().environmentObject(appDelegate.controller)
+            SettingsView().environmentObject(appDelegate.controller)
                 .onAppear(perform: showWindowChrome)
                 .onDisappear(perform: hideWindowChromeWhenIdle)
         }
@@ -173,7 +173,7 @@ private struct MenuContent: View {
             // Rows reach closer to the edge than the content, as in a menu.
             VStack(alignment: .leading, spacing: 0) {
                 Button("Open Window") { openWindow(id: "status"); activate() }
-                Button("Troubleshooting…") { openSettings(); activate() }
+                Button("Settings…") { openSettings(); activate() }
                 Divider().padding(.vertical, 5).padding(.horizontal, 8)
                 Button("About MtpMount") { showAboutPanel() }
                 Button("Quit MtpMount") { NSApp.terminate(nil) }
@@ -367,7 +367,7 @@ private struct FinderFailureNotice: View {
             let fix = failure.extensionMissing
                 ? "Make sure MtpMount is in Applications and allowed in System Settings > General > "
                   + "Login Items & Extensions."
-                : "Open Troubleshooting and click Reset Locations. If that doesn't help, click Reinstall Helper."
+                : "Open Settings (⌘,) and click Reset Locations. If that doesn't help, click Reinstall Helper."
             Notice(symbol: "exclamationmark.triangle.fill", tint: .red,
                    title: "Couldn't show “\(failure.name)” in Finder",
                    detail: compact ? "macOS refused to add it to Finder."
@@ -375,7 +375,7 @@ private struct FinderFailureNotice: View {
                 if failure.extensionMissing {
                     Button("Open System Settings") { controller.openExtensionSettings() }
                 } else {
-                    Button("Troubleshooting…") { openSettings(); NSApp.activate() }
+                    Button("Settings…") { openSettings(); NSApp.activate() }
                 }
             }
         }
@@ -423,9 +423,9 @@ private struct DeviceRowView: View {
     }
 }
 
-// MARK: - Settings (Troubleshooting)
+// MARK: - Settings
 
-private struct TroubleshootingView: View {
+private struct SettingsView: View {
     @EnvironmentObject var controller: DomainController
     @State private var confirmReset = false
     @State private var confirmUninstall = false

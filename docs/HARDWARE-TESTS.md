@@ -87,5 +87,5 @@ uploads:
 - [ ] Upgrading from a build with the old "Garmin Edge" / "MTP Device" location: it is removed and per-device locations appear
 - [ ] Fresh install from the DMG; run from the DMG first: the app warns to move it to Applications
 - [ ] Move the app after installing: reopening it rewrites and reloads the helper
-- [ ] Troubleshooting → Uninstall… removes `~/Library/LaunchAgents/no.synth.mtpmount.helper.plist` and the Finder location
+- [ ] Settings → Uninstall… removes `~/Library/LaunchAgents/no.synth.mtpmount.helper.plist` and the Finder location
 - [ ] Relaunching the app does not discard downloaded copies or restart a running transfer

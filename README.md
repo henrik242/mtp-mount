@@ -73,22 +73,22 @@ within a few seconds.
   try another port or cable.
 - **The device doesn't appear in Finder**: check MtpMount is allowed in Finder
   (Install step 3),
-  open MtpMount with the device attached, then try **Troubleshooting → Reset**.
+  open MtpMount with the device attached, then try **Settings → Reset**.
 - **"Couldn't show the device in Finder"**: MtpMount opened the device, but
   macOS refused to add its location. Check that MtpMount is in Applications
   and allowed under System Settings > General > Login Items & Extensions,
-  then try **Troubleshooting → Reset Locations**.
+  then try **Settings → Reset Locations**.
 - **Reporting a problem**: run `scripts/diagnose.sh` from a clone of this
   repository. It writes a text file to your Desktop with versions, the
   helper's state, USB owners and recent log lines. Check it, then attach it
   to the issue.
-- **"The MtpMount helper isn't running"**: **Troubleshooting → Reinstall helper**.
-- **Finder shows stale contents**: **Troubleshooting → Refresh Finder**.
+- **"The MtpMount helper isn't running"**: **Settings → Reinstall helper**.
+- **Finder shows stale contents**: **Settings → Refresh Finder**.
 
 ### Uninstall
 
 If you installed with Homebrew, run `brew uninstall --zap --cask mtp-mount`.
-Otherwise open MtpMount and choose **Troubleshooting → Uninstall…**. Either
+Otherwise open MtpMount and choose **Settings → Uninstall…**. Either
 way MtpMount removes its helper, Finder locations, extension data and
 settings, and unregisters itself so it no longer shows under Login Items &
 Extensions. **Uninstall…** also moves the app to the Trash.
