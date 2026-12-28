@@ -5,6 +5,10 @@ import FileProvider
 /// Each storage area has a File Provider domain. Its display name appears
 /// in Finder's sidebar and is used for its ~/Library/CloudStorage folder.
 enum FP {
+    /// Changed when the item metadata the extension reports changes (2: file
+    /// system flags). The app then has the system fetch all items again.
+    static let itemMetadataFormat = 2
+
     /// Domains created by earlier versions (one shared location), removed on launch.
     static let legacyDomainIdentifiers: Set<String> = ["GarminEdge", "MtpDevice"]
 

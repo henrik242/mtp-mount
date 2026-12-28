@@ -241,6 +241,23 @@ final class DomainController: ObservableObject {
     /// The problem last logged, to log changes only.
     private var loggedProblem: AgentProblem = .none
 
+    /// The system keeps the metadata of items it has seen and doesn't ask
+    /// for it again. When the extension starts to report it differently,
+    /// have the system fetch every item again, once.
+    private func reimportIfItemFormatChanged(_ domains: [NSFileProviderDomain]) async {
+        let key = "itemMetadataFormat"
+        guard UserDefaults.standard.integer(forKey: key) < FP.itemMetadataFormat else { return }
+        for domain in domains {
+            do {
+                try await NSFileProviderManager(for: domain)?.reimportItems(below: .rootContainer)
+                log.notice("fetching the items of \(domain.identifier.rawValue, privacy: .public) again")
+            } catch {
+                log.error("reimporting \(domain.identifier.rawValue, privacy: .public) failed: \(error.logDescription, privacy: .public)")
+            }
+        }
+        UserDefaults.standard.set(FP.itemMetadataFormat, forKey: key)
+    }
+
     func refresh() async {
         if refreshing { return }
         refreshing = true
@@ -264,6 +281,7 @@ final class DomainController: ObservableObject {
             }
         }
         domains.removeAll { FP.legacyDomainIdentifiers.contains($0.identifier.rawValue) }
+        await reimportIfItemFormatChanged(domains)
 
         let attached: [DeviceStatus]
         let agentResponsive: Bool

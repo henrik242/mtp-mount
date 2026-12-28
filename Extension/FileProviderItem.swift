@@ -56,6 +56,12 @@ final class FileProviderItem: NSObject, NSFileProviderItem {
         return [.allowsReading, .allowsDeleting, .allowsRenaming, .allowsReparenting]
     }
 
+    /// Given explicitly: the system's default includes `.pathExtensionHidden`,
+    /// and then Finder shows `com.android.chrome` as "com.android".
+    var fileSystemFlags: NSFileProviderFileSystemFlags {
+        isFolder ? [.userReadable, .userWritable, .userExecutable] : [.userReadable, .userWritable]
+    }
+
     var documentSize: NSNumber? {
         isFolder ? nil : NSNumber(value: size)
     }
@@ -69,7 +75,7 @@ final class FileProviderItem: NSObject, NSFileProviderItem {
     var itemVersion: NSFileProviderItemVersion {
         NSFileProviderItemVersion(
             contentVersion: Data("\(size)-\(modified)".utf8),
-            metadataVersion: Data("\(name)-\(parent.rawValue)".utf8)
+            metadataVersion: Data("\(FP.itemMetadataFormat)-\(name)-\(parent.rawValue)".utf8)
         )
     }
 }
