@@ -20,6 +20,9 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
     let domain: NSFileProviderDomain
     /// The device this domain shows (its identifier is the device's key).
     private let agent: AgentClient
+    private lazy var siblings = SiblingCache { [agent] parent, completion in
+        agent.list(parent: parent, completion: completion)
+    }
 
     required init(domain: NSFileProviderDomain) {
         self.domain = domain
@@ -140,6 +143,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
             case .failure(let error):
                 fail(error)
             case .success(let newID):
+                self.siblings.invalidate(parent)
                 self.agent.item(objectID: newID) { read in
                     switch read {
                     case .success(let entry):
@@ -168,7 +172,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
             create()
             return progress
         }
-        agent.list(parent: parent) { result in
+        siblings.list(parent: parent) { result in
             switch result {
             case .failure(let error):
                 fail(error)

@@ -114,6 +114,7 @@ targets:
       - Extension/ErrorMapping.swift
       - Extension/FileProviderExtension.swift
       - Extension/AgentClient.swift
+      - Extension/SiblingCache.swift
       - Extension/Enumerator.swift
       - App/EnableOnboarding.swift
     settings:
