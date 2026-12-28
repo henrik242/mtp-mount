@@ -99,6 +99,7 @@ targets:
       - Tests
       - App/AgentProblem.swift
       - App/AppLog.swift
+      - App/Once.swift
       - Shared/MtpXPC.swift
       - Shared/Ids.swift
       - Agent/MtpDevice.swift

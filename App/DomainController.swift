@@ -240,6 +240,8 @@ final class DomainController: ObservableObject {
     private var unreachableCount = 0
     /// The problem last logged, to log changes only.
     private var loggedProblem: AgentProblem = .none
+    /// The last status request got no answer in time.
+    private var helperSlow = false
 
     /// The system keeps the metadata of items it has seen and doesn't ask
     /// for it again. When the extension starts to report it differently,
@@ -263,6 +265,18 @@ final class DomainController: ObservableObject {
         refreshing = true
         defer { refreshing = false }
         let overview = await statusClient.overview()
+        if case .failure(let error) = overview, error is AgentStatusClient.NoAnswer {
+            // Busy, not gone: keep what we have, and try again next time.
+            if !helperSlow {
+                helperSlow = true
+                log.notice("the helper didn't answer in \(Int(AgentStatusClient.overviewTimeout)) s; keeping the last status")
+            }
+            return
+        }
+        if helperSlow {
+            helperSlow = false
+            log.notice("the helper answers again")
+        }
         var domains: [NSFileProviderDomain]
         do {
             domains = try await NSFileProviderManager.domains()

@@ -44,3 +44,13 @@ final class AppLogTests: XCTestCase {
         XCTAssertEqual(kept.last, "line \(AppLog.lineLimit + 5)")
     }
 }
+
+final class OnceTests: XCTestCase {
+    func testOnlyTheFirstValueIsPassedOn() {
+        var got: [Int] = []
+        let once = Once<Int> { got.append($0) }
+        DispatchQueue.concurrentPerform(iterations: 50) { once.finish($0 + 1) }
+        once.finish(0)
+        XCTAssertEqual(got.count, 1)
+    }
+}

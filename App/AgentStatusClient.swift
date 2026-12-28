@@ -6,6 +6,14 @@ import Foundation
 final class AgentStatusClient {
     private var connection: NSXPCConnection?
 
+    /// How long to wait for the status. The helper answers it on its device
+    /// queue, which a long transfer can hold, so no answer in time doesn't
+    /// mean the helper is gone.
+    static let overviewTimeout: TimeInterval = 15
+
+    /// The helper didn't answer within `overviewTimeout`.
+    struct NoAnswer: Error {}
+
     private func currentConnection() -> NSXPCConnection {
         if let connection { return connection }
         let c = NSXPCConnection(machServiceName: MtpAgentConfig.machServiceName, options: [])
@@ -24,20 +32,24 @@ final class AgentStatusClient {
     func overview() async -> Result<AgentOverview, Error> {
         let connection = currentConnection()
         return await withCheckedContinuation { continuation in
-            // NSXPC calls exactly one of the error handler or the reply.
+            // NSXPC calls exactly one of the error handler or the reply, and
+            // the timer can come first: the first of the three wins.
+            let once = Once<Result<AgentOverview, Error>> { continuation.resume(returning: $0) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + Self.overviewTimeout) {
+                once.finish(.failure(NoAnswer()))
+            }
             let proxy = connection.remoteObjectProxyWithErrorHandler {
-                continuation.resume(returning: .failure($0))
+                once.finish(.failure($0))
             }
             guard let agent = proxy as? MtpAgentXPC else {
-                continuation.resume(returning: .failure(CocoaError(.xpcConnectionInvalid)))
+                once.finish(.failure(CocoaError(.xpcConnectionInvalid)))
                 return
             }
             agent.overview { data in
                 do {
-                    continuation.resume(returning: .success(
-                        try JSONDecoder().decode(AgentOverview.self, from: data ?? Data())))
+                    once.finish(.success(try JSONDecoder().decode(AgentOverview.self, from: data ?? Data())))
                 } catch {
-                    continuation.resume(returning: .failure(error))
+                    once.finish(.failure(error))
                 }
             }
         }
@@ -58,3 +70,4 @@ final class AgentStatusClient {
         }
     }
 }
+
