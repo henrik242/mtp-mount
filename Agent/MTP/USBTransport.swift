@@ -203,9 +203,12 @@ final class USBTransport: PTPTransport {
     /// from a timed-out or killed session would stall every later open.
     private func drainStaleInput() {
         for _ in 0..<16 {
-            guard let io = try? ioBuffer(maxPacketSize) else { return }
-            let (status, moved) = submit(bulkIn, io, timeout: Self.drainTimeout)
-            guard status == IOReturnCode.success, moved > 0 else { return }
+            let moved: Int = autoreleasepool {
+                guard let io = try? ioBuffer(maxPacketSize) else { return 0 }
+                let (status, moved) = submit(bulkIn, io, timeout: Self.drainTimeout)
+                return status == IOReturnCode.success ? moved : 0
+            }
+            guard moved > 0 else { return }
             log.info("discarded \(moved) stale bytes from the device")
         }
     }
@@ -215,6 +218,32 @@ final class USBTransport: PTPTransport {
     // MARK: - PTPTransport
 
     func write(_ data: Data) throws {
+        try Self.drained { try self.writeOnce(data) }
+    }
+
+    func read(capacity: Int) throws -> Data {
+        try Self.drained { try self.readOnce(capacity: capacity) }
+    }
+
+    /// Run `body` in its own autorelease pool. IOUSBHost's I/O buffers are
+    /// autoreleased, and a serial queue drains its pool only when it goes
+    /// idle: during a long run of requests (a reimport lists thousands of
+    /// folders) the buffers pile up until the kernel has none left. The body
+    /// throws outside the pool's closure, which doesn't throw.
+    private static func drained<T>(_ body: () throws -> T) throws -> T {
+        var result: Result<T, Error>?
+        autoreleasepool {
+            do {
+                result = .success(try body())
+            } catch {
+                result = .failure(error)
+            }
+        }
+        guard let result else { throw MtpError(.disconnected, "The USB transfer didn't run.") }
+        return try result.get()
+    }
+
+    private func writeOnce(_ data: Data) throws {
         var buffer: NSMutableData?
         if !data.isEmpty {
             let io = try ioBuffer(data.count)
@@ -230,7 +259,7 @@ final class USBTransport: PTPTransport {
         }
     }
 
-    func read(capacity: Int) throws -> Data {
+    private func readOnce(capacity: Int) throws -> Data {
         let io = try ioBuffer(capacity)
         let received = try transfer(bulkIn, io)
         return Data(bytes: io.bytes, count: received)
