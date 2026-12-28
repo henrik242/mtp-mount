@@ -151,10 +151,36 @@ final class DomainController: ObservableObject {
             return
         }
         // Only now (plist changed, e.g. the app moved, or forced) restart the job.
-        if loaded { _ = await Self.launchctl(["bootout", launchdTarget]) }
-        let (code, out) = await Self.launchctl(["bootstrap", "gui/\(getuid())", launchAgentURL.path])
+        if loaded {
+            _ = await Self.launchctl(["bootout", launchdTarget])
+            await waitUntilUnloaded()
+        }
+        var (code, out) = await bootstrapAgent()
+        if code == Self.bootstrapIOError {
+            // launchd was still removing the old job.
+            try? await Task.sleep(for: .seconds(1))
+            (code, out) = await bootstrapAgent()
+        }
         log.info("agent bootstrap exit=\(code) \(out, privacy: .public)")
         await refreshAgentStatus()
+    }
+
+    /// launchctl's exit code when the job is still there: "Bootstrap failed:
+    /// 5: Input/output error".
+    private static let bootstrapIOError: Int32 = 5
+
+    private func bootstrapAgent() async -> (Int32, String) {
+        await Self.launchctl(["bootstrap", "gui/\(getuid())", launchAgentURL.path])
+    }
+
+    /// `bootout` returns before launchd has removed the job, and bootstrapping
+    /// it again until then fails. Wait up to 5 s for it to go.
+    private func waitUntilUnloaded() async {
+        for _ in 0..<50 {
+            if await Self.launchctl(["print", launchdTarget]).0 != 0 { return }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        log.notice("the old helper job is still loaded after 5 s; bootstrapping anyway")
     }
 
     func unregisterAgent() async {
