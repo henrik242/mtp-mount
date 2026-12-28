@@ -121,6 +121,15 @@ final class USBTransport: PTPTransport {
     private var closed = false
 
     init(service: io_service_t) throws {
+        let owner = Self.exclusiveOwner(service, inParents: false)
+        if let held = UsbOpenFailure.heldBeforeOpen(interfaceOwner: owner, ownPID: getpid()) {
+            let detail = "not opening the USB interface: \(owner.map { "\($0.name) pid \($0.pid)" } ?? "") holds it"
+            if Self.loggedOpenFailure != detail {
+                Self.loggedOpenFailure = detail
+                log.notice("\(detail, privacy: .public)")
+            }
+            throw held
+        }
         do {
             interface = try IOUSBHostInterface(__ioService: service, options: [], queue: ioQueue,
                                                interestHandler: nil)

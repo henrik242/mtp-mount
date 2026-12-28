@@ -192,6 +192,15 @@ final class UsbOpenFailureTests: XCTestCase {
         UsbOpenFailure.error(for: error, interfaceOwner: interface, deviceOwner: device, ownPID: ownPID)
     }
 
+    func testOnlyTheCameraServiceSkipsTheOpen() {
+        let held = UsbOpenFailure.heldBeforeOpen(interfaceOwner: camerad, ownPID: 1)
+        XCTAssertEqual(held?.owner, camerad)
+        XCTAssertEqual(held?.kind, .deviceBusy)
+        XCTAssertNil(UsbOpenFailure.heldBeforeOpen(interfaceOwner: nil, ownPID: 1))
+        XCTAssertNil(UsbOpenFailure.heldBeforeOpen(interfaceOwner: openMTP, ownPID: 1), "it may let go")
+        XCTAssertNil(UsbOpenFailure.heldBeforeOpen(interfaceOwner: camerad, ownPID: camerad.pid))
+    }
+
     func testWrappedExclusiveAccessIsBusy() {
         let e = failure(wrapped(UsbOpenFailure.exclusiveAccess))
         XCTAssertEqual(e.kind, .deviceBusy)

@@ -12,6 +12,16 @@ enum UsbOpenFailure {
     /// `interfaceOwner` holds the interface itself, which is enough to call the
     /// device busy. `deviceOwner` holds something above it, which counts only
     /// when the interface has no owner and the error says exclusive access.
+    /// The error to give without trying to open, or nil to try. An open of an
+    /// interface the camera service holds waits 15 s for the service to let
+    /// go, which it never does, and holds up every other request meanwhile.
+    /// The caller stops the service instead. Other owners may let go, so
+    /// they get the open.
+    static func heldBeforeOpen(interfaceOwner: UsbOwner?, ownPID: Int32) -> MtpError? {
+        guard let owner = interfaceOwner, owner.pid != ownPID, owner.isCameraService else { return nil }
+        return busy(owner)
+    }
+
     static func error(for error: Error, interfaceOwner: UsbOwner?, deviceOwner: UsbOwner?,
                       ownPID: Int32) -> MtpError {
         if interfaceOwner?.pid == ownPID { return heldByUs }
