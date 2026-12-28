@@ -110,6 +110,10 @@ final class USBTransport: PTPTransport {
     /// out another timeout. The owner reopens the device.
     private var broken: MtpError?
 
+    /// The open failure last logged, so a device that stays held is logged
+    /// once. Only touched on the agent's device queue.
+    private static var loggedOpenFailure: String?
+
     private let lock = NSLock()
     private var events: [Data] = []
     private var eventsFailed = false
@@ -124,11 +128,13 @@ final class USBTransport: PTPTransport {
             let interfaceOwner = Self.exclusiveOwner(service, inParents: false)
             let deviceOwner = Self.exclusiveOwner(service, inParents: true)
             let codes = UsbOpenFailure.codes(error).map { String(format: "0x%08X", UInt32(bitPattern: $0)) }
-            log.notice("""
-                opening the USB interface failed (\(codes.joined(separator: " < "), privacy: .public)); \
-                interface owner: \(interfaceOwner.map { "\($0.name) pid \($0.pid)" } ?? "none", privacy: .public), \
-                device owner: \(deviceOwner.map { "\($0.name) pid \($0.pid)" } ?? "none", privacy: .public)
-                """)
+            let detail = "(\(codes.joined(separator: " < "))); "
+                + "interface owner: \(interfaceOwner.map { "\($0.name) pid \($0.pid)" } ?? "none"), "
+                + "device owner: \(deviceOwner.map { "\($0.name) pid \($0.pid)" } ?? "none")"
+            if Self.loggedOpenFailure != detail {
+                Self.loggedOpenFailure = detail
+                log.notice("opening the USB interface failed \(detail, privacy: .public)")
+            }
             throw UsbOpenFailure.error(for: error, interfaceOwner: interfaceOwner, deviceOwner: deviceOwner,
                                        ownPID: getpid())
         }
@@ -164,9 +170,10 @@ final class USBTransport: PTPTransport {
             interruptIn = try interruptAddress.map { try opened.copyPipe(withAddress: $0) }
         } catch {
             interface.destroy()
-            log.error("opening the USB endpoints failed: \(error.localizedDescription, privacy: .public)")
+            log.error("opening the USB endpoints failed: \(error.logDescription, privacy: .public)")
             throw UsbOpenFailure.couldNotOpen
         }
+        Self.loggedOpenFailure = nil
         maxPacketSize = max(packet, 64)
         drainStaleInput()
         armEventRead()
@@ -190,7 +197,7 @@ final class USBTransport: PTPTransport {
             guard let io = try? ioBuffer(maxPacketSize) else { return }
             let (status, moved) = submit(bulkIn, io, timeout: Self.drainTimeout)
             guard status == IOReturnCode.success, moved > 0 else { return }
-            log.notice("discarded \(moved) stale bytes from the device")
+            log.info("discarded \(moved) stale bytes from the device")
         }
     }
 

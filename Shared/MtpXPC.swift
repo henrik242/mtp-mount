@@ -181,6 +181,19 @@ enum MtpAgentConfig {
     }
 }
 
+extension Error {
+    /// For logs: the domain, code and message, plus the underlying cause.
+    /// Not only the message, which is in the user's language.
+    var logDescription: String {
+        let ns = self as NSError
+        var text = "\(ns.domain) \(ns.code): \(ns.localizedDescription)"
+        if let cause = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+            text += " (cause: \(cause.domain) \(cause.code))"
+        }
+        return text
+    }
+}
+
 extension NSError {
     /// An agent failure as sent over XPC.
     static func mtp(_ failure: MtpFailure, _ message: String) -> NSError {

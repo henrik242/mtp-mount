@@ -32,7 +32,7 @@ section() { printf '\n===== %s =====\n' "$1"; }
     ioreg -r -c IOUSBHostInterface -l -w0 | grep -E '"USB Interface Name"|UsbExclusiveOwner|"bInterfaceClass"'
     section "Log, last $MINUTES minutes"
     log show --last "${MINUTES}m" --style compact --info --predicate \
-        'subsystem == "no.synth.mtpmount" OR (process == "fileproviderd" AND eventMessage CONTAINS[c] "error")' 2>&1 \
+        '(subsystem == "no.synth.mtpmount" AND process != "xctest") OR (process == "fileproviderd" AND eventMessage CONTAINS[c] "error")' 2>&1 \
         | tail -400
 } > "$OUT" 2>&1
 echo "Wrote $OUT. Check it for anything private, then attach it to the issue."

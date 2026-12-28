@@ -17,6 +17,17 @@ enum AgentProblem: Equatable {
         }
     }
 
+    /// One line for the log.
+    var logDescription: String {
+        switch self {
+        case .none: "ok"
+        case .agentUnavailable: "helper unavailable"
+        case .busy(let message, let owner):
+            "device busy" + (owner.map { " (held by \($0.name) pid \($0.pid))" } ?? "") + ": \(message)"
+        case .error(let message): "device error: \(message)"
+        }
+    }
+
     /// A busy device is still plugged in, so its Finder location (with its
     /// downloaded copies and pending uploads) must stay.
     var keepsLocations: Bool {

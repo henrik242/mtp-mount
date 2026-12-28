@@ -130,7 +130,7 @@ final class DomainController: ObservableObject {
         do {
             data = try launchAgentPlist()
         } catch {
-            log.error("encoding LaunchAgent plist failed: \(error.localizedDescription, privacy: .public)")
+            log.error("encoding LaunchAgent plist failed: \(error.logDescription, privacy: .public)")
             return
         }
         let upToDate = (try? Data(contentsOf: launchAgentURL)) == data
@@ -145,7 +145,7 @@ final class DomainController: ObservableObject {
                 withIntermediateDirectories: true)
             try data.write(to: launchAgentURL)
         } catch {
-            log.error("writing LaunchAgent plist failed: \(error.localizedDescription, privacy: .public)")
+            log.error("writing LaunchAgent plist failed: \(error.logDescription, privacy: .public)")
             message = "Couldn't install the helper: \(error.localizedDescription)"
             await refreshAgentStatus()
             return
@@ -161,7 +161,7 @@ final class DomainController: ObservableObject {
             try? await Task.sleep(for: .seconds(1))
             (code, out) = await bootstrapAgent()
         }
-        log.info("agent bootstrap exit=\(code) \(out, privacy: .public)")
+        log.notice("agent bootstrap exit=\(code) \(out, privacy: .public)")
         await refreshAgentStatus()
     }
 
@@ -238,6 +238,8 @@ final class DomainController: ObservableObject {
     private var staleHelperHandled = false
     /// Refreshes in a row that couldn't reach a loaded helper.
     private var unreachableCount = 0
+    /// The problem last logged, to log changes only.
+    private var loggedProblem: AgentProblem = .none
 
     func refresh() async {
         if refreshing { return }
@@ -249,7 +251,7 @@ final class DomainController: ObservableObject {
             domains = try await NSFileProviderManager.domains()
         } catch {
             // Without the list, adding would duplicate and removing would guess.
-            log.error("listing Finder locations failed: \(Self.describe(error), privacy: .public)")
+            log.error("listing Finder locations failed: \(error.logDescription, privacy: .public)")
             return
         }
 
@@ -258,7 +260,7 @@ final class DomainController: ObservableObject {
             do {
                 try await NSFileProviderManager.remove(stale)
             } catch {
-                log.error("removing old domain failed: \(Self.describe(error), privacy: .public)")
+                log.error("removing old domain failed: \(error.logDescription, privacy: .public)")
             }
         }
         domains.removeAll { FP.legacyDomainIdentifiers.contains($0.identifier.rawValue) }
@@ -280,7 +282,7 @@ final class DomainController: ObservableObject {
             if unreachableCount >= 2, !staleHelperHandled {
                 staleHelperHandled = true
                 unreachableCount = 0
-                log.notice("the helper is loaded but can't be reached (\(Self.describe(error), privacy: .public)); reinstalling it")
+                log.notice("the helper is loaded but can't be reached (\(error.logDescription, privacy: .public)); reinstalling it")
                 await registerAgent(force: true)
                 Task { try? await Task.sleep(for: .seconds(1)); await refresh() }
                 return
@@ -295,13 +297,18 @@ final class DomainController: ObservableObject {
             if o.owner?.isCameraService != true { releaseError = nil }
         }
 
+        if problem != loggedProblem {
+            loggedProblem = problem
+            log.notice("status: \(self.problem.logDescription, privacy: .public)")
+        }
+
         // A stale helper (an old binary still bootstrapped after an app update)
         // reports a different version than the app. Reinstall it once to load
         // the new binary; the next refresh then sees a matching version.
         if agentResponsive, !staleHelperHandled,
            !runningAgentVersion.isEmpty, runningAgentVersion != MtpAgentConfig.bundleVersion {
             staleHelperHandled = true
-            log.info("helper is version \(runningAgentVersion, privacy: .public) but app is \(MtpAgentConfig.bundleVersion, privacy: .public); reinstalling the helper")
+            log.notice("helper is version \(runningAgentVersion, privacy: .public) but app is \(MtpAgentConfig.bundleVersion, privacy: .public); reinstalling the helper")
             await registerAgent(force: true)
             // Ask the new helper soon; the old one's answer is stale.
             Task { try? await Task.sleep(for: .seconds(1)); await refresh() }
@@ -315,13 +322,13 @@ final class DomainController: ObservableObject {
                 continue
             }
             do {
-                log.info("adding domain \(device.key, privacy: .public) for \(device.name, privacy: .public)")
+                log.notice("adding domain \(device.key, privacy: .public) for \(device.name, privacy: .public)")
                 let domain = FP.domain(forDevice: device.key, name: device.name)
                 try await NSFileProviderManager.add(domain)
                 domains.append(domain)
                 addFailures[device.key] = nil
             } catch {
-                log.error("adding domain \(device.key, privacy: .public) failed: \(Self.describe(error), privacy: .public)")
+                log.error("adding domain \(device.key, privacy: .public) failed: \(error.logDescription, privacy: .public)")
                 addFailures[device.key] = Date()
                 let ns = error as NSError
                 failure = FinderFailure(name: device.name,
@@ -341,11 +348,11 @@ final class DomainController: ObservableObject {
         // plugged in, but the helper can't name it until it opens it.
         if agentResponsive && !problem.keepsLocations {
             for domain in domains where FP.locationKey(of: domain) != nil && !attachedKeys.contains(domain.identifier.rawValue) {
-                log.info("removing location for detached device \(domain.identifier.rawValue, privacy: .public)")
+                log.notice("removing location for detached device \(domain.identifier.rawValue, privacy: .public)")
                 do {
                     try await NSFileProviderManager.remove(domain)
                 } catch {
-                    log.error("removing \(domain.identifier.rawValue, privacy: .public) failed: \(Self.describe(error), privacy: .public)")
+                    log.error("removing \(domain.identifier.rawValue, privacy: .public) failed: \(error.logDescription, privacy: .public)")
                 }
             }
             domains.removeAll { FP.locationKey(of: $0) != nil && !attachedKeys.contains($0.identifier.rawValue) }
@@ -397,15 +404,6 @@ final class DomainController: ObservableObject {
 
     func requestWindow() { windowRequests += 1 }
 
-    /// An error with its domain, code and cause, for the log.
-    private nonisolated static func describe(_ error: Error) -> String {
-        let ns = error as NSError
-        var text = "\(ns.domain) \(ns.code): \(ns.localizedDescription)"
-        if let cause = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
-            text += " (cause: \(cause.domain) \(cause.code))"
-        }
-        return text
-    }
 
     /// After a background launch: true if the user still has to enable the
     /// extension for an attached device, so the app should stay and guide them.
@@ -424,7 +422,7 @@ final class DomainController: ObservableObject {
         do {
             try await NSFileProviderManager.removeAllDomains()
         } catch {
-            log.error("removeAllDomains failed: \(error.localizedDescription, privacy: .public)")
+            log.error("removeAllDomains failed: \(error.logDescription, privacy: .public)")
         }
         lastSessions = [:]
         addFailures = [:]
@@ -441,7 +439,7 @@ final class DomainController: ObservableObject {
         defer { releasing = false }
         let error = await statusClient.releaseFromCameraService()
         if let error {
-            log.error("releasing the device failed: \(error.localizedDescription, privacy: .public)")
+            log.error("releasing the device failed: \(error.logDescription, privacy: .public)")
         }
         releaseError = error?.localizedDescription
         await refresh()
@@ -464,7 +462,7 @@ final class DomainController: ObservableObject {
             // Moving keeps the registration, now pointing into the Trash.
             await Self.unregisterFromSystem(trashed)
         } catch {
-            log.error("moving the app to the Trash failed: \(error.localizedDescription, privacy: .public)")
+            log.error("moving the app to the Trash failed: \(error.logDescription, privacy: .public)")
             message = "Removed everything except the app itself. Move MtpMount to the Trash to finish."
             return
         }
@@ -479,7 +477,7 @@ final class DomainController: ObservableObject {
         do {
             try await NSFileProviderManager.removeAllDomains()
         } catch {
-            log.error("removeAllDomains failed: \(error.localizedDescription, privacy: .public)")
+            log.error("removeAllDomains failed: \(error.logDescription, privacy: .public)")
         }
         await unregisterAgent()
         rows = []
@@ -497,7 +495,7 @@ final class DomainController: ObservableObject {
             do {
                 try FileManager.default.removeItem(at: url)
             } catch {
-                log.error("removing \(path, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                log.error("removing \(path, privacy: .public) failed: \(error.logDescription, privacy: .public)")
             }
         }
         NSApp.windows.forEach { $0.close() }

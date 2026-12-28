@@ -49,6 +49,9 @@ struct RawDeviceInfo: Equatable, Hashable {
     var location: UInt64
     var vendor: UInt16
     var product: UInt16
+
+    /// "04e8:6860 at 0x01100000", for logs.
+    var logName: String { String(format: "%04x:%04x at 0x%08llx", vendor, product, location) }
 }
 
 /// A storage area in one MTP session. IDs, unlike labels, distinguish media

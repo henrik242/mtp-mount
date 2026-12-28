@@ -8,12 +8,15 @@ enum AppLog {
     /// The most lines shown, newest last.
     static let lineLimit = 2_000
 
+    /// MtpMount's processes. The unit tests log under the same subsystem.
+    static let predicate = "subsystem == \"\(MtpAgentConfig.logSubsystem)\" AND process != \"xctest\""
+
     static func recent(minutes: Int) async -> String {
         await Task.detached {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/log")
             process.arguments = ["show", "--last", "\(minutes)m", "--style", "compact", "--info",
-                                 "--predicate", "subsystem == \"\(MtpAgentConfig.logSubsystem)\""]
+                                 "--predicate", predicate]
             let pipe = Pipe()
             process.standardOutput = pipe
             process.standardError = pipe

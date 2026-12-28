@@ -41,7 +41,7 @@ final class Enumerator: NSObject, NSFileProviderEnumerator {
                 observer.didEnumerate(entries.map { FileProviderItem(entry: $0) })
                 observer.finishEnumerating(upTo: nil)
             case .failure(let error):
-                extLog.error("enumerate \(self.container.rawValue, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                extLog.error("enumerate \(self.container.rawValue, privacy: .public) failed: \(error.logDescription, privacy: .public)")
                 observer.finishEnumeratingWithError(error)
             }
         }

@@ -131,7 +131,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
             return progress
         }
         let isFolder = type.conforms(to: .folder)
-        extLog.info("createItem name=\(name, privacy: .public) folder=\(isFolder) parent=\(parent)")
+        extLog.info("createItem name=\(name, privacy: .private) folder=\(isFolder) parent=\(parent)")
 
         // Report the object as the device stored it (its real name, date and
         // size), so its version matches what later enumerations return.
@@ -145,7 +145,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
                     case .success(let entry):
                         completionHandler(FileProviderItem(entry: entry), [], false, nil)
                     case .failure(let error):
-                        extLog.error("created \(newID) but re-reading it failed: \(error.localizedDescription, privacy: .public)")
+                        extLog.error("created \(newID) but re-reading it failed: \(error.logDescription, privacy: .public)")
                         fail(error)
                     }
                 }

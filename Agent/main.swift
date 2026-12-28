@@ -17,7 +17,7 @@ final class ListenerDelegate: NSObject, NSXPCListenerDelegate {
         conn.exportedInterface = NSXPCInterface(with: MtpAgentXPC.self)
         conn.exportedObject = service
         conn.resume()
-        log.info("accepted XPC connection from pid \(conn.processIdentifier)")
+        log.debug("accepted XPC connection from pid \(conn.processIdentifier)")
         return true
     }
 }
@@ -34,12 +34,12 @@ enum Domains {
     static func handle(_ change: AgentService.DeviceChange) {
         switch change {
         case .opened(let status):
-            log.info("storage opened: \(status.name, privacy: .public) (\(status.key, privacy: .public))")
+            log.notice("opened \(status.name, privacy: .public) as \(status.key, privacy: .public)")
             ensureDomain(status)
         case .changed(let status):
             signal(status.key)
         case .lost(let key, let error):
-            log.info("storage lost: \(key, privacy: .public) (\(error.rawValue)); removing its Finder location")
+            log.notice("lost \(key, privacy: .public) (\(error.rawValue)); removing its Finder location")
             removeDomain(key)
         }
     }
@@ -49,10 +49,10 @@ enum Domains {
     private static func removeDomain(_ key: String) {
         NSFileProviderManager.remove(FP.domain(forDevice: key, name: key)) { error in
             if let error {
-                log.notice("removing domain \(key, privacy: .public) from the helper failed (\(error.localizedDescription, privacy: .public)); asking the app")
+                log.notice("removing domain \(key, privacy: .public) from the helper failed (\(error.logDescription, privacy: .public)); asking the app")
                 launchAppToSyncDomains()
             } else {
-                log.info("removed domain \(key, privacy: .public)")
+                log.notice("removed domain \(key, privacy: .public)")
             }
         }
     }
@@ -65,10 +65,10 @@ enum Domains {
             }
             NSFileProviderManager.add(FP.domain(forDevice: status.key, name: status.name)) { error in
                 if let error {
-                    log.notice("adding domain \(status.key, privacy: .public) from the helper failed (\(String(describing: error as NSError), privacy: .public)); asking the app")
+                    log.notice("adding domain \(status.key, privacy: .public) from the helper failed (\(error.logDescription, privacy: .public)); asking the app")
                     launchAppToSyncDomains()
                 } else {
-                    log.info("added domain \(status.key, privacy: .public)")
+                    log.notice("added domain \(status.key, privacy: .public)")
                 }
             }
         }
@@ -77,7 +77,7 @@ enum Domains {
     private static func signal(_ key: String) {
         FP.manager(forDevice: key)?.signalEnumerator(for: .workingSet) { error in
             if let error {
-                log.debug("signalEnumerator(\(key, privacy: .public)) failed: \(error.localizedDescription, privacy: .public)")
+                log.debug("signalEnumerator(\(key, privacy: .public)) failed: \(error.logDescription, privacy: .public)")
             }
         }
     }
@@ -92,7 +92,7 @@ enum Domains {
             open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
             open.arguments = ["-g", "-j", "-a", app.path, "--args", MtpAgentConfig.syncDomainsArgument]
             do { try open.run() } catch {
-                log.error("launching the app failed: \(error.localizedDescription, privacy: .public)")
+                log.error("launching the app failed: \(error.logDescription, privacy: .public)")
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 30) { appLaunchPending = false }
         }
@@ -109,7 +109,7 @@ enum Domains {
 // MARK: - Entry point
 
 // Our own PTP/MTP implementation over IOUSBHost.
-log.info("mtpmount-agent \(MtpAgentConfig.bundleVersion, privacy: .public) starting; vending \(MtpAgentConfig.machServiceName, privacy: .public)")
+log.notice("mtpmount-agent \(MtpAgentConfig.bundleVersion, privacy: .public) starting; vending \(MtpAgentConfig.machServiceName, privacy: .public)")
 
 let bus: MtpBus = NativeMtpBus()
 let service = AgentService(bus: bus)

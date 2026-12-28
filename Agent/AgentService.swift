@@ -39,6 +39,9 @@ final class AgentService: NSObject, MtpAgentXPC {
     private var scanProblem: MtpError?
     /// Why the last scan couldn't open each attached device, by USB location.
     private var openFailures: [UInt64: MtpError] = [:]
+    /// The failure last logged for each USB location. A held device fails on
+    /// every scan; it is logged when the reason changes, not each time.
+    private var loggedFailures: [UInt64: String] = [:]
     /// The problem to report: a scan failure, else a device the camera
     /// service holds (so the app offers to release it), else any busy device,
     /// else any other.
@@ -242,7 +245,6 @@ final class AgentService: NSObject, MtpAgentXPC {
             names.insert(name.lowercased())
             let location = Location(open: open, storageID: storage.id, key: key, name: name)
             locations[key] = location
-            log.info("opened \(name, privacy: .public) as \(key, privacy: .public)")
             onChange?(.opened(location.status))
         }
     }
@@ -286,6 +288,7 @@ final class AgentService: NSObject, MtpAgentXPC {
             }
         }
         ignored = ignored.filter { attachedLocations.contains($0.key) }
+        loggedFailures = loggedFailures.filter { attachedLocations.contains($0.key) }
         ptpCameras = ptpCameras.intersection(attachedLocations)
         let openLocations = Set(devices.values.map(\.raw.location))
         for raw in attached where !openLocations.contains(raw.location) && ignored[raw.location] == nil {
@@ -309,8 +312,14 @@ final class AgentService: NSObject, MtpAgentXPC {
                     continue
                 }
                 openFailures[raw.location] = e
-                log.error("opening device at \(raw.location) failed: \(e.message, privacy: .public)")
+                if loggedFailures[raw.location] != e.message {
+                    loggedFailures[raw.location] = e.message
+                    log.error("opening \(raw.logName, privacy: .public) failed: \(e.message, privacy: .public)")
+                }
                 continue
+            }
+            if loggedFailures.removeValue(forKey: raw.location) != nil {
+                log.notice("opened \(raw.logName, privacy: .public) after the earlier failure")
             }
             let key = DeviceKey.make(serial: device.serialNumber(), vendor: raw.vendor, product: raw.product)
             guard devices[key] == nil else {
@@ -341,7 +350,7 @@ final class AgentService: NSObject, MtpAgentXPC {
         log.notice("the camera service took \(held.count) device(s) while the helper started; releasing")
         queue.async {
             self.release(held) { error in
-                if let error { log.error("automatic release failed: \(error.localizedDescription, privacy: .public)") }
+                if let error { log.notice("automatic release didn't open the device: \(error.localizedDescription, privacy: .public)") }
             }
         }
     }
@@ -504,7 +513,12 @@ final class AgentService: NSObject, MtpAgentXPC {
             } catch {
                 let e = MtpError(error)
                 if e.kind.isTransport, let target { self.drop(target, after: e) }
-                log.error("\(what(), privacy: .public) on \(key, privacy: .public) failed: \(e.message, privacy: .public)")
+                // These messages name the user's files.
+                if e.kind == .nameCollision || e.kind == .directoryNotEmpty {
+                    log.error("\(what(), privacy: .public) on \(key, privacy: .public) failed: \(e.kind.rawValue) \(e.message, privacy: .private)")
+                } else {
+                    log.error("\(what(), privacy: .public) on \(key, privacy: .public) failed: \(e.message, privacy: .public)")
+                }
                 reply(.failure(e))
             }
         }
