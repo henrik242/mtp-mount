@@ -383,7 +383,7 @@ final class NativeMtpDevice: MtpDevice {
     }
 
     func upload(fromFileDescriptor fd: Int32, storageID: UInt32, parent: UInt32, name: String, size: UInt64,
-                progress: TransferProgress?) throws -> UInt32 {
+                modified: Date, progress: TransferProgress?) throws -> UInt32 {
         try run("Uploading “\(name)”") {
             let parentArg = Self.createParent(parent)
             let handle: UInt32
@@ -401,7 +401,7 @@ final class NativeMtpDevice: MtpDevice {
             } else {
                 let objectInfo = PTPObjectInfo(storageID: storageID, format: PTP.Format.undefined,
                                                compressedSize: UInt32(size), parent: parentArg,
-                                               filename: name, modified: PTPDate.format(Date()))
+                                               filename: name, modified: PTPDate.format(modified))
                 let payload = objectInfo.encoded()
                 let out = try session.transact(PTP.Op.sendObjectInfo, [storageID, parentArg],
                                                data: .dataOut(length: UInt64(payload.count), Self.source(payload)))

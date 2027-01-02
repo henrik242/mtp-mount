@@ -93,7 +93,7 @@ protocol MtpDevice: AnyObject {
     func metadata(id: UInt32) throws -> MtpEntry?
     func download(_ entry: MtpEntry, toFileDescriptor fd: Int32, progress: TransferProgress?) throws
     func upload(fromFileDescriptor fd: Int32, storageID: UInt32, parent: UInt32, name: String, size: UInt64,
-                progress: TransferProgress?) throws -> UInt32
+                modified: Date, progress: TransferProgress?) throws -> UInt32
     func createFolder(name: String, storageID: UInt32, parent: UInt32) throws -> UInt32
     /// Delete one object (a folder is expected to be empty).
     func delete(id: UInt32) throws

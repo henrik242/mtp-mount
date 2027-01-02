@@ -118,7 +118,7 @@ final class NativeMtpDeviceTests: XCTestCase {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         let id = try device.upload(fromFileDescriptor: file.fileDescriptor, storageID: cardID,
-                                   parent: folder, name: "song", size: 2, progress: nil)
+                                   parent: folder, name: "song", size: 2, modified: Date(), progress: nil)
         XCTAssertEqual(sim.objects[id]?.data, Data("hi".utf8))
         XCTAssertEqual(try device.list(storageID: cardID, parent: folder).map(\.id), [id])
         try device.move(id: id, storageID: cardID, toParent: 0)
@@ -221,19 +221,21 @@ final class NativeMtpDeviceTests: XCTestCase {
         let handle = try FileHandle(forReadingFrom: url)
         let device = try open()
         var progressCalls = 0
+        let modified = Date(timeIntervalSince1970: 1_234_567_890)
         let id = try device.upload(fromFileDescriptor: handle.fileDescriptor, storageID: internalID,
                                    parent: folder, name: "doc.pdf",
-                                   size: UInt64(bytes.count)) { _, _ in progressCalls += 1; return true }
+                                   size: UInt64(bytes.count), modified: modified) { _, _ in progressCalls += 1; return true }
         XCTAssertEqual(sim.objects[id]?.name, "doc.pdf")
         XCTAssertEqual(sim.objects[id]?.parent, folder)
         XCTAssertEqual(sim.objects[id]?.data, bytes)
         XCTAssertGreaterThan(progressCalls, 0)
+        XCTAssertEqual(try device.metadata(id: id)?.modified, modified.timeIntervalSince1970, "keeps its date")
     }
 
     func testUploadToRootUsesTheMTPRootHandle() throws {
         let file = try FileHandle(forReadingFrom: tempFile(Data("hi".utf8)))   // keep it open
         let id = try open().upload(fromFileDescriptor: file.fileDescriptor, storageID: internalID,
-                                   parent: MtpAgentConfig.rootParent, name: "a.txt", size: 2, progress: nil)
+                                   parent: MtpAgentConfig.rootParent, name: "a.txt", size: 2, modified: Date(), progress: nil)
         XCTAssertEqual(sim.objects[id]?.parent, PTP.all)
         XCTAssertEqual(sim.objects[id]?.data, Data("hi".utf8))
         try file.close()
@@ -244,7 +246,7 @@ final class NativeMtpDeviceTests: XCTestCase {
         let device = try NativeMtpDevice(transport: sim)
         let source = try XCTUnwrap(FileHandle(forReadingAtPath: "/dev/zero"))
         XCTAssertThrowsError(try device.upload(fromFileDescriptor: source.fileDescriptor, storageID: internalID,
-                                               parent: 0, name: "a", size: 10, progress: { _, _ in false })) {
+                                               parent: 0, name: "a", size: 10, modified: Date(), progress: { _, _ in false })) {
             XCTAssertEqual(($0 as? MtpError)?.kind, .cancelled)
         }
         XCTAssertFalse(sim.operations.contains(PTP.Op.sendObject))
@@ -255,7 +257,7 @@ final class NativeMtpDeviceTests: XCTestCase {
     func testEmptyFileUpload() throws {
         let file = try FileHandle(forReadingFrom: tempFile())
         let id = try open().upload(fromFileDescriptor: file.fileDescriptor, storageID: internalID,
-                                   parent: MtpAgentConfig.rootParent, name: "empty", size: 0, progress: nil)
+                                   parent: MtpAgentConfig.rootParent, name: "empty", size: 0, modified: Date(), progress: nil)
         XCTAssertEqual(sim.objects[id]?.data, Data())
         try file.close()
     }

@@ -59,6 +59,8 @@ within a few seconds.
   in a folder on your Mac, and shows you where.
 - Cameras are left to Photos and Image Capture: a device whose storage is all
   camera file system (DCF) is released right away.
+- MtpMount sends the date of each file, but some phones give copied files the
+  current date instead (a Galaxy S25, for example).
 - No in-place edits (MTP has no partial writes): copy the file to your Mac,
   edit it, copy it back.
 

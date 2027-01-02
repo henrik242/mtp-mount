@@ -160,7 +160,9 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
             if isFolder {
                 self.agent.createFolder(parent: parent, name: name, completion: created)
             } else if let url {
-                self.agent.upload(parent: parent, name: name, source: url, progress: progress, completion: created)
+                self.agent.upload(parent: parent, name: name,
+                                  modified: itemTemplate.contentModificationDate ?? nil,
+                                  source: url, progress: progress, completion: created)
             } else {
                 fail(cocoaError(NSFileReadNoSuchFileError, "No contents to upload for “\(name)”."))
             }

@@ -164,7 +164,7 @@ final class FakeDevice: MtpDevice {
     }
 
     func upload(fromFileDescriptor fd: Int32, storageID: UInt32, parent: UInt32, name: String, size: UInt64,
-                progress: TransferProgress?) throws -> UInt32 {
+                modified: Date, progress: TransferProgress?) throws -> UInt32 {
         try check()
         if let progress, !progress(size / 2, size) { throw MtpError(.cancelled, "cancelled") }
         return add(name, storageID: storageID, parent: parent, size: size)

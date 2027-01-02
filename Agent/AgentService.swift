@@ -852,7 +852,7 @@ final class AgentService: NSObject, MtpAgentXPC {
         }
     }
 
-    func upload(device key: String, parent: UInt32, name: String, size: UInt64, from source: FileHandle,
+    func upload(device key: String, parent: UInt32, name: String, size: UInt64, modified: Double, from source: FileHandle,
                 reply: @escaping (UInt32, NSError?) -> Void) {
         let progress = Self.callerProgress(size: size)
         perform(key, "upload to \(parent)", { (location: Location) -> UInt32 in
@@ -861,7 +861,9 @@ final class AgentService: NSObject, MtpAgentXPC {
             let id = try location.write {
                 try location.device.upload(fromFileDescriptor: source.fileDescriptor,
                                            storageID: location.storageID, parent: parent,
-                                           name: name, size: size, progress: Self.transferProgress(progress))
+                                           name: name, size: size,
+                                           modified: modified > 0 ? Date(timeIntervalSince1970: modified) : Date(),
+                                           progress: Self.transferProgress(progress))
             }
             location.rememberCreated(id, name: name, in: parent, isFolder: false)
             return id

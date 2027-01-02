@@ -693,7 +693,7 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertEqual(phone.objects[folder]?.storageID, card.id)
         let source = try XCTUnwrap(FileHandle(forReadingAtPath: "/dev/null"))
         let (id, uploadError): (UInt32, NSError?) = call { reply in
-            service.upload(device: cardKey, parent: 0, name: "song", size: 10, from: source) { reply(($0, $1)) }
+            service.upload(device: cardKey, parent: 0, name: "song", size: 10, modified: 0, from: source) { reply(($0, $1)) }
         }
         XCTAssertNil(uploadError)
         let moveError: NSError? = call { service.move(device: cardKey, objectID: id, toParent: folder, reply: $0) }
@@ -885,7 +885,7 @@ final class AgentServiceTests: XCTestCase {
         let handle = try XCTUnwrap(FileHandle(forReadingAtPath: "/dev/null"))
         let key = phone.key
         let (id, error): (UInt32, NSError?) = call { reply in
-            service.upload(device: key, parent: 0, name: "w.jpg", size: 10, from: handle) { reply(($0, $1)) }
+            service.upload(device: key, parent: 0, name: "w.jpg", size: 10, modified: 0, from: handle) { reply(($0, $1)) }
         }
         XCTAssertNil(error)
         XCTAssertEqual(phone.objects[id]?.name, "w.jpg")
@@ -896,7 +896,7 @@ final class AgentServiceTests: XCTestCase {
     private func upload(_ name: String, to parent: UInt32 = 0) -> (id: UInt32, error: NSError?) {
         let source = FileHandle(forReadingAtPath: "/dev/null")!
         return call { reply in
-            service.upload(device: phone.key, parent: parent, name: name, size: 1, from: source) { reply(($0, $1)) }
+            service.upload(device: phone.key, parent: parent, name: name, size: 1, modified: 0, from: source) { reply(($0, $1)) }
         }
     }
 
@@ -985,7 +985,7 @@ final class AgentServiceTests: XCTestCase {
         func toCard(_ name: String) -> NSError? {
             let source = FileHandle(forReadingAtPath: "/dev/null")!
             let (_, error): (UInt32, NSError?) = call { reply in
-                service.upload(device: cardKey, parent: 0, name: name, size: 1, from: source) { reply(($0, $1)) }
+                service.upload(device: cardKey, parent: 0, name: name, size: 1, modified: 0, from: source) { reply(($0, $1)) }
             }
             return error
         }
@@ -1021,7 +1021,7 @@ final class AgentServiceTests: XCTestCase {
         func send(_ name: String) -> NSError? {
             let source = FileHandle(forReadingAtPath: "/dev/null")!
             let (_, error): (UInt32, NSError?) = call { reply in
-                sim.upload(device: key, parent: 0, name: name, size: 0, from: source) { reply(($0, $1)) }
+                sim.upload(device: key, parent: 0, name: name, size: 0, modified: 0, from: source) { reply(($0, $1)) }
             }
             return error
         }
