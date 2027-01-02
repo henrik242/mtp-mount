@@ -67,7 +67,7 @@ final class FileProviderItem: NSObject, NSFileProviderItem {
     }
 
     var contentModificationDate: Date? {
-        modified > 0 ? Date(timeIntervalSince1970: modified) : nil
+        modified != 0 ? Date(timeIntervalSince1970: modified) : nil
     }
 
     /// Versions the system uses to detect content/metadata changes. Derived from

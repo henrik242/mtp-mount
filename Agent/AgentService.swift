@@ -868,7 +868,7 @@ final class AgentService: NSObject, MtpAgentXPC {
                 try location.device.upload(fromFileDescriptor: source.fileDescriptor,
                                            storageID: location.storageID, parent: parent,
                                            name: name, size: size,
-                                           modified: modified > 0 ? Date(timeIntervalSince1970: modified) : Date(),
+                                           modified: modified != 0 ? Date(timeIntervalSince1970: modified) : Date(),
                                            progress: Self.transferProgress(progress))
             }
             location.rememberCreated(id, name: name, in: parent, isFolder: false)

@@ -184,11 +184,12 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
             case .success(nil):
                 create()
             case .success(let match?):
-                // The listing can be old. Adopting an object that is gone would
-                // lose the file, so read it again.
+                // The listing can be old. Adopting an object that is gone, or
+                // in another folder now, would lose the file, so read it again.
                 self.agent.item(objectID: match.id) { read in
                     switch read {
-                    case .success(let entry) where SiblingCache.matches(entry, name, isFolder: isFolder):
+                    case .success(let entry) where SiblingCache.matches(entry, name, isFolder: isFolder)
+                        && MtpID.parentIdentifier(forParent: entry.parentID) == MtpID.parentIdentifier(forParent: parent):
                         completionHandler(FileProviderItem(entry: entry), [], false, nil)
                     case .failure(let error) where (error as? NSFileProviderError)?.code != .noSuchItem:
                         fail(error)
