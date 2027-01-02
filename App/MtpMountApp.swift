@@ -13,6 +13,7 @@ private let repoURL = URL(string: "https://github.com/henrik242/mtp-mount")!
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     let controller = DomainController()
+    private let uploadPanel = UploadPanel()
     private let isUninstall = CommandLine.arguments.contains(MtpAgentConfig.uninstallArgument)
     @Published private(set) var headless = CommandLine.arguments.contains(MtpAgentConfig.syncDomainsArgument)
         || CommandLine.arguments.contains(MtpAgentConfig.uninstallArgument)
@@ -43,6 +44,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             } else if !controller.extensionEnabledOnce {
                 controller.requestWindow()
             }
+            await showUploads()
+        }
+    }
+
+    /// Not part of `refresh()`: that waits for the helper, which is busy
+    /// during an upload.
+    private func showUploads() async {
+        while !Task.isCancelled {
+            uploadPanel.update(controller.rows.filter(\.connected).compactMap { row in
+                controller.uploadStatus(row.key).map { .init(id: row.key, name: row.name, status: $0) }
+            })
+            try? await Task.sleep(for: .seconds(1))
         }
     }
 
@@ -121,7 +134,7 @@ struct MtpMountApp: App {
     Task { @MainActor in
         // Let the closing window leave `windows` first.
         try? await Task.sleep(for: .milliseconds(150))
-        let hasTitledWindow = NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) }
+        let hasTitledWindow = NSApp.windows.contains { $0.isVisible && $0.styleMask.contains(.titled) && !($0 is NSPanel) }
         if !hasTitledWindow { NSApp.setActivationPolicy(.accessory) }
     }
 }
@@ -464,6 +477,7 @@ private struct DeviceRowView: View {
 private struct SettingsView: View {
     @EnvironmentObject var controller: DomainController
     @Environment(\.openWindow) private var openWindow
+    @AppStorage(UploadPanel.enabledKey) private var showUploadWindow = true
     @State private var confirmReset = false
     @State private var confirmUninstall = false
 
@@ -480,6 +494,7 @@ private struct SettingsView: View {
                     .help("What the app, the helper and the Finder extension logged recently.")
             }
             Section("Finder") {
+                Toggle("Show a window while files are copied to a device", isOn: $showUploadWindow)
                 Button("Refresh Finder") { Task { await controller.signalAll() } }
                 Button("Reset Locations…") { confirmReset = true }
                     .help("Removes and re-adds the Finder locations. Downloaded copies are discarded. Files that aren't on the device yet are kept.")

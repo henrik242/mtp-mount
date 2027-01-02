@@ -110,4 +110,22 @@ final class UploadTests: XCTestCase {
         XCTAssertTrue(UnsentFiles.exist(below: folder))
         XCTAssertTrue(UnsentFiles.exist(below: folder.appendingPathComponent("missing")))
     }
+
+    func testUploadWindowSkipsShortCopiesAndStaysHidden() {
+        var rules = UploadPanelRules()
+        let start = Date()
+        func update(_ sending: Set<String>, at seconds: TimeInterval) -> Set<String> {
+            rules.update(sending: sending, now: start.addingTimeInterval(seconds))
+        }
+        XCTAssertEqual(update(["a"], at: 0), [])
+        XCTAssertEqual(update(["a"], at: 2), ["a"])
+        XCTAssertEqual(update([], at: 3), ["a"], "a short gap")
+        XCTAssertEqual(update(["a"], at: 4), ["a"])
+        rules.hide()
+        XCTAssertEqual(update(["a", "b"], at: 5), [])
+        XCTAssertEqual(update(["a", "b"], at: 7), ["b"], "only the hidden one stays hidden")
+        XCTAssertEqual(update([], at: 10), [])
+        XCTAssertEqual(update(["a"], at: 11), [])
+        XCTAssertEqual(update(["a"], at: 13), ["a"], "a new copy shows again")
+    }
 }

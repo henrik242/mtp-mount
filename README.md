@@ -52,7 +52,8 @@ within a few seconds.
   you drag to copy them instead.
 - When you copy files to a device, Finder shows them at once, but they are sent
   in the background. Keep the device connected until the cloud icon in Finder
-  is gone. MtpMount shows how many files have been sent.
+  is gone. MtpMount shows a small window with the progress. You can turn it off
+  in Settings.
 - You can connect several devices at once. Unplugging a device removes its
   locations until you reconnect it. MtpMount keeps files that were not sent yet
   in a folder on your Mac, and shows you where.
