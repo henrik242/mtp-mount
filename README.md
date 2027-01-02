@@ -35,7 +35,8 @@ drag **MtpMount** to **Applications** (it must run from there).
      at the top of the window.
 
    The device then opens in Finder and appears in the sidebar under its own
-   name (e.g. "Galaxy S25"; on macOS 14, under "MtpMount").
+   name (e.g. "Galaxy S25"). macOS can show it as "MtpMount" instead; an app
+   can't change that.
 
 ## Usage
 
