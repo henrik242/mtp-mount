@@ -137,10 +137,10 @@ private struct MenuBarLabel: View {
 
     var body: some View {
         let connected = controller.rows.filter(\.connected).count
-        Image(systemName: controller.needsAttention ? "cable.connector.slash" : "cable.connector")
-            .accessibilityLabel(controller.needsAttention
-                ? "MtpMount: attention needed"
-                : "MtpMount: \(connected) Finder location\(connected == 1 ? "" : "s") connected")
+        let attention = controller.attention
+        Image(systemName: attention == nil ? "cable.connector" : "exclamationmark.triangle")
+            .accessibilityLabel("MtpMount: " + (attention
+                ?? "\(connected) Finder location\(connected == 1 ? "" : "s") connected"))
             .task {
                 while !Task.isCancelled {
                     await controller.refresh()

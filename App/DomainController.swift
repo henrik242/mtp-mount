@@ -70,11 +70,19 @@ final class DomainController: ObservableObject {
     /// A location macOS refused to add to Finder, while it stays refused.
     @Published private(set) var finderFailure: FinderFailure?
 
-    /// Something the menu bar icon should badge: setup needed, a
-    /// device error, or files that were not sent.
-    var needsAttention: Bool {
-        problem != .none || finderFailure != nil || !keptUploads.isEmpty || rows.contains(where: \.needsEnabling)
-            || !isInApplicationsFolder
+    /// Why the menu bar icon shows a warning, for VoiceOver. Nil if all is
+    /// well. Same order as the notices.
+    var attention: String? {
+        if !isInApplicationsFolder { return "move the app to Applications" }
+        if rows.contains(where: \.needsEnabling) { return "allow it in Finder" }
+        switch problem {
+        case .none: break
+        case .agentUnavailable: return "the helper isn't running"
+        case .busy: return "a device is in use"
+        case .error: return "a device couldn't be opened"
+        }
+        if finderFailure != nil { return "a device couldn't be shown in Finder" }
+        return keptUploads.isEmpty ? nil : "some files weren't copied to the device"
     }
 
     /// When adding each location last failed. Adds are retried after
