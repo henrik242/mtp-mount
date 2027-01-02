@@ -152,12 +152,25 @@ private struct MenuBarLabel: View {
     @ObservedObject var controller: DomainController
     @Environment(\.openWindow) private var openWindow
 
+    /// Dimmed, not crossed out: a slash makes the narrow plug unreadable on a
+    /// display that isn't Retina. SwiftUI's `opacity` has no effect in the
+    /// menu bar, so the image itself is dimmed.
+    private static func icon(_ symbol: String, dimmed: Bool) -> NSImage {
+        guard let base = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) else { return NSImage() }
+        let icon = NSImage(size: base.size, flipped: false) { rect in
+            base.draw(in: rect, from: .zero, operation: .sourceOver, fraction: dimmed ? 0.4 : 1)
+            return true
+        }
+        icon.isTemplate = true
+        return icon
+    }
+
     var body: some View {
         let connected = controller.rows.filter(\.connected).count
         let attention = controller.attention
         let noDevice = controller.checked && connected == 0
-        Image(systemName: attention != nil ? "exclamationmark.triangle"
-              : noDevice ? "cable.connector.slash" : "cable.connector")
+        Image(nsImage: Self.icon(attention != nil ? "exclamationmark.triangle" : "cable.connector",
+                                 dimmed: attention == nil && noDevice))
             .accessibilityLabel("MtpMount: " + (attention
                 ?? (noDevice ? "no device connected"
                     : "\(connected) Finder location\(connected == 1 ? "" : "s") connected")))
@@ -195,7 +208,7 @@ private struct MenuContent: View {
                     Label("Checking for devices…", systemImage: "ellipsis.circle").foregroundStyle(.secondary)
                 } else if controller.problem == .none {
                     VStack(alignment: .leading, spacing: 4) {
-                        Label("No device connected", systemImage: "cable.connector.slash")
+                        Label("No device connected", systemImage: "cable.connector")
                         Text(connectHint).font(.callout).fixedSize(horizontal: false, vertical: true)
                     }
                     .foregroundStyle(.secondary)
