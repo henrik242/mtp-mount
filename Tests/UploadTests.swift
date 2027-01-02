@@ -128,4 +128,20 @@ final class UploadTests: XCTestCase {
         XCTAssertEqual(update(["a"], at: 11), [])
         XCTAssertEqual(update(["a"], at: 13), ["a"], "a new copy shows again")
     }
+
+    func testAnUploadThatDoesNotMoveIsStalled() throws {
+        var stall = UploadStall()
+        let start = Date()
+        func check(done: Int, at seconds: TimeInterval) throws -> UploadStatus {
+            try XCTUnwrap(stall.check(UploadStatus(progress(files: 3, done: done, units: 100)),
+                                      now: start.addingTimeInterval(seconds)))
+        }
+        XCTAssertFalse(try check(done: 1, at: 0).stalled)
+        XCTAssertFalse(try check(done: 1, at: 59).stalled)
+        XCTAssertTrue(try check(done: 1, at: 60).stalled)
+        XCTAssertTrue(try check(done: 1, at: 61).text.hasPrefix("Waiting to continue: 1 of 3 files"))
+        XCTAssertFalse(try check(done: 2, at: 62).stalled, "it moves again")
+        XCTAssertNil(stall.check(nil, now: start.addingTimeInterval(63)))
+        XCTAssertFalse(try check(done: 2, at: 200).stalled, "a new upload")
+    }
 }

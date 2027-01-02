@@ -59,7 +59,7 @@ final class DomainController: ObservableObject {
     @Published private(set) var keptUploads: [URL] = []
     /// The system's upload progress for each location asked about. It is only
     /// updated while its manager is alive.
-    private var uploads: [String: (manager: NSFileProviderManager, progress: Progress)] = [:]
+    private var uploads: [String: (manager: NSFileProviderManager, progress: Progress, stall: UploadStall)] = [:]
 
     /// Last result of a troubleshooting action.
     @Published var message: String?
@@ -473,9 +473,10 @@ final class DomainController: ObservableObject {
     /// What is still to be sent to a location, or nil.
     func uploadStatus(_ key: String) -> UploadStatus? {
         if uploads[key] == nil, let manager = FP.manager(forDevice: key) {
-            uploads[key] = (manager, manager.globalProgress(for: .uploading))
+            uploads[key] = (manager, manager.globalProgress(for: .uploading), UploadStall())
         }
-        return uploads[key].flatMap { UploadStatus($0.progress) }
+        guard let progress = uploads[key]?.progress else { return nil }
+        return uploads[key]?.stall.check(UploadStatus(progress), now: Date())
     }
 
     func dismissKeptUploads(_ folder: URL) {

@@ -7,6 +7,8 @@ struct UploadStatus: Equatable {
     let filesDone: Int
     let filesTotal: Int
     let fraction: Double
+    /// Nothing was sent for a while: the device is locked, or macOS waits.
+    var stalled = false
 
     /// Each file costs USB round trips, about as long as sending this many
     /// bytes (measured on a Galaxy S25). By bytes alone, one large file fills
@@ -27,6 +29,25 @@ struct UploadStatus: Equatable {
     }
 
     var text: String {
-        "Copying to the device: \(filesDone.formatted()) of \(filesTotal.formatted()) file\(filesTotal == 1 ? "" : "s"). Don't disconnect it yet."
+        let count = "\(filesDone.formatted()) of \(filesTotal.formatted()) file\(filesTotal == 1 ? "" : "s")"
+        return stalled
+            ? "Waiting to continue: \(count) copied. Keep the device connected and unlocked."
+            : "Copying to the device: \(count). Don't disconnect it yet."
+    }
+}
+
+/// Notices that an upload doesn't move.
+struct UploadStall {
+    static let delay: TimeInterval = 60
+    private var last: (status: UploadStatus, since: Date)?
+
+    mutating func check(_ status: UploadStatus?, now: Date) -> UploadStatus? {
+        guard var status else {
+            last = nil
+            return nil
+        }
+        if last?.status != status { last = (status, now) }
+        status.stalled = last.map { now.timeIntervalSince($0.since) >= Self.delay } ?? false
+        return status
     }
 }
