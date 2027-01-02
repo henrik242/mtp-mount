@@ -8,6 +8,11 @@ struct UploadStatus: Equatable {
     let filesTotal: Int
     let fraction: Double
 
+    /// Each file costs USB round trips, about as long as sending this many
+    /// bytes (measured on a Galaxy S25). By bytes alone, one large file fills
+    /// the bar while thousands of small ones still wait.
+    private static let bytesPerFile = 1_000_000.0
+
     /// Nil when nothing is being sent.
     init?(_ progress: Progress) {
         guard let total = progress.fileTotalCount, total > 0 else { return nil }
@@ -16,7 +21,9 @@ struct UploadStatus: Equatable {
         if progress.isFinished && done == total { return nil }
         filesTotal = total
         filesDone = done
-        fraction = min(max(progress.fractionCompleted, 0), 1)
+        let work = Double(progress.totalUnitCount) + Double(total) * Self.bytesPerFile
+        let sent = Double(progress.completedUnitCount) + Double(done) * Self.bytesPerFile
+        fraction = min(max(sent / work, 0), 1)
     }
 
     var text: String {

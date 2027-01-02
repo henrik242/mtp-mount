@@ -14,7 +14,17 @@ final class UploadTests: XCTestCase {
         let status = UploadStatus(progress(files: 3, done: 1, units: 50))
         XCTAssertEqual(status?.filesDone, 1)
         XCTAssertEqual(status?.filesTotal, 3)
-        XCTAssertEqual(status?.fraction, 0.5)
+        XCTAssertEqual(try XCTUnwrap(status?.fraction), 1.0 / 3, accuracy: 0.001)
+    }
+
+    func testOneLargeFileDoesNotFillTheBar() throws {
+        let p = progress(files: 2_651, done: 1, units: 0)
+        p.totalUnitCount = 1_586_000_000
+        p.completedUnitCount = 1_573_000_000
+        XCTAssertEqual(try XCTUnwrap(UploadStatus(p)).fraction, 0.37, accuracy: 0.01)
+        p.fileTotalCount = 1
+        p.fileCompletedCount = 0
+        XCTAssertGreaterThan(try XCTUnwrap(UploadStatus(p)).fraction, 0.98)
     }
 
     func testNoStatusWhenNothingIsSent() {
