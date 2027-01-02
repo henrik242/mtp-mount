@@ -48,6 +48,8 @@ within a few seconds.
   as **Phone** (internal storage) and **Phone - SD Card**, for example.
   Open either location in Finder or choose **Show in Finder** beside it in
   MtpMount. Both stay connected, so you can copy files between them.
+- Dragging files to a device moves them off your Mac. Hold **⌥ Option** while
+  you drag to copy them instead.
 - When you copy files to a device, Finder shows them at once, but they are sent
   in the background. Keep the device connected until the cloud icon in Finder
   is gone. MtpMount shows how many files have been sent.
