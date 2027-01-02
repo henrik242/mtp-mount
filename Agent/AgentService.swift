@@ -128,12 +128,15 @@ final class AgentService: NSObject, MtpAgentXPC {
         var changeSeq: UInt64 = 0
         /// Positions at or below this are no longer covered by the journal.
         var journalFloor: UInt64 = 0
+        var names = FolderNames()
+        let now: () -> Date
 
-        init(key: String, raw: RawDeviceInfo, device: MtpDevice, sessionID: String) {
+        init(key: String, raw: RawDeviceInfo, device: MtpDevice, sessionID: String, now: @escaping () -> Date) {
             self.key = key
             self.raw = raw
             self.device = device
             self.sessionID = sessionID
+            self.now = now
             primaryStorageID = device.storages.map(\.id).min()
         }
 
@@ -160,8 +163,8 @@ final class AgentService: NSObject, MtpAgentXPC {
 
     /// One Finder location. All requests in it are scoped to one storage,
     /// including operations that use only a handle on the wire.
-    /// Requests that read an object also record its storage (see
-    /// `OpenDevice.remember`).
+    /// Requests that read an object also record its storage and name (see
+    /// `OpenDevice`).
     private struct Location {
         let open: OpenDevice
         let storageID: UInt32
@@ -179,6 +182,7 @@ final class AgentService: NSObject, MtpAgentXPC {
                 throw MtpError(.noSuchObject, "No such object on this storage.")
             }
             open.remember(id, on: storageID)
+            open.names.update(entry)
             return entry
         }
 
@@ -189,17 +193,63 @@ final class AgentService: NSObject, MtpAgentXPC {
             if parent != MtpAgentConfig.rootParent, try !existing(parent).isFolder {
                 throw MtpError(.noSuchObject, "The parent isn't a folder.")
             }
+            let started = open.now()
             let entries = try device.list(storageID: storageID, parent: parent)
             for entry in entries { open.remember(entry.id, on: storageID) }
+            open.names.set(entries, in: .init(storageID: storageID, parent: parent),
+                           started: started, finished: open.now())
             return entries
         }
 
         /// FAT/exFAT and many Android filesystems compare names case-insensitively.
         func checkNameFree(_ name: String, in parent: UInt32, excluding: UInt32? = nil) throws {
-            let clash = try list(parent: parent).contains {
-                $0.id != excluding && $0.name.caseInsensitiveCompare(name) == .orderedSame
+            let folder = FolderNames.Folder(storageID: storageID, parent: parent)
+            open.names.expire(at: open.now())
+            if open.names.isListed(folder) {
+                do {
+                    for id in open.names.unread { try reread(id) }
+                } catch where !MtpError(error).kind.isTransport {
+                    // An object the device won't describe, maybe in another
+                    // folder. It must not block this one.
+                    open.names.removeAll()
+                }
             }
-            if clash { throw MtpError(.nameCollision, "“\(name)” already exists in that folder.") }
+            if !open.names.isListed(folder) { _ = try list(parent: parent) }
+            while let id = open.names.object(named: name, in: folder, excluding: excluding) {
+                // The listing can be out of date: refuse only what is there now.
+                // Each turn refuses or drops `id`, so this ends.
+                try reread(id)
+                if open.names.isNamed(id, name, in: folder) {
+                    throw MtpError(.nameCollision, "“\(name)” already exists in that folder.")
+                }
+            }
+        }
+
+        private func reread(_ id: UInt32) throws {
+            if let entry = try device.metadata(id: id) { open.names.update(entry) } else { open.names.remove(id) }
+        }
+
+        /// Change something on the device. After a failure its state is
+        /// unknown, so the names are read again.
+        func write<T>(_ body: () throws -> T) throws -> T {
+            do {
+                return try body()
+            } catch {
+                open.names.removeAll()
+                throw error
+            }
+        }
+
+        /// A new object, whose name later checks must see.
+        func rememberCreated(_ id: UInt32, name: String, in parent: UInt32, isFolder: Bool) {
+            guard id != 0 else {
+                // The device didn't say which object it made.
+                open.names.removeAll()
+                return
+            }
+            open.remember(id, on: storageID)
+            open.names.update(MtpEntry(id: id, parentID: parent, storageID: storageID, name: name,
+                                       size: 0, isFolder: isFolder, modified: 0))
         }
 
         func deleteTree(_ id: UInt32, recursive: Bool) throws {
@@ -211,7 +261,8 @@ final class AgentService: NSObject, MtpAgentXPC {
                 }
                 for child in children { try deleteTree(child.id, recursive: true) }
             }
-            try device.delete(id: id)
+            try write { try device.delete(id: id) }
+            open.names.remove(id)
         }
     }
 
@@ -338,7 +389,7 @@ final class AgentService: NSObject, MtpAgentXPC {
                 continue
             }
             epoch += 1
-            let open = OpenDevice(key: key, raw: raw, device: device, sessionID: "\(instance)-\(epoch)")
+            let open = OpenDevice(key: key, raw: raw, device: device, sessionID: "\(instance)-\(epoch)", now: now)
             devices[key] = open
             knownDevices.remember(raw)
             syncLocations(open)
@@ -451,10 +502,15 @@ final class AgentService: NSObject, MtpAgentXPC {
             var linkLost = false
             for event in events {
                 switch event {
-                case .objectAdded(let id): open.record(.updated(id))
+                case .objectAdded(let id):
+                    open.names.markUnread(id)
+                    open.record(.updated(id))
                 case .objectRemoved(let id):
+                    open.names.remove(id)
                     open.record(.deleted(id, storageID: open.forget(id)))
-                case .storageChanged: storageChanged = true
+                case .storageChanged:
+                    open.names.removeAll()
+                    storageChanged = true
                 case .linkLost: linkLost = true
                 }
             }
@@ -493,6 +549,7 @@ final class AgentService: NSObject, MtpAgentXPC {
         }
         for id in order {
             if case .updated = latest[id], let entry = try open.device.metadata(id: id) {
+                open.names.update(entry)
                 guard entry.storageID == location.storageID else { continue }
                 open.remember(id, on: entry.storageID)
                 result.updated.append(entry)
@@ -522,6 +579,8 @@ final class AgentService: NSObject, MtpAgentXPC {
                             reply: @escaping (Result<T, MtpError>) -> Void) {
         queue.async {
             var target: OpenDevice?
+            // Name checks must see what the device has reported until now.
+            self.pollDeviceEventsOnQueue()
             do {
                 let location = try self.openLocation(key)
                 target = location.open
@@ -725,10 +784,12 @@ final class AgentService: NSObject, MtpAgentXPC {
         perform(key, "upload to \(parent)", { (location: Location) -> UInt32 in
             defer { try? source.close() }
             try location.checkNameFree(name, in: parent)
-            let id = try location.device.upload(fromFileDescriptor: source.fileDescriptor,
-                                                storageID: location.storageID, parent: parent,
-                                                name: name, size: size, progress: Self.transferProgress(progress))
-            location.open.remember(id, on: location.storageID)
+            let id = try location.write {
+                try location.device.upload(fromFileDescriptor: source.fileDescriptor,
+                                           storageID: location.storageID, parent: parent,
+                                           name: name, size: size, progress: Self.transferProgress(progress))
+            }
+            location.rememberCreated(id, name: name, in: parent, isFolder: false)
             return id
         }) { result in
             if case .failure = result { try? source.close() }
@@ -740,8 +801,10 @@ final class AgentService: NSObject, MtpAgentXPC {
                       reply: @escaping (UInt32, NSError?) -> Void) {
         perform(key, "createFolder in \(parent)", { (location: Location) -> UInt32 in
             try location.checkNameFree(name, in: parent)
-            let id = try location.device.createFolder(name: name, storageID: location.storageID, parent: parent)
-            location.open.remember(id, on: location.storageID)
+            let id = try location.write {
+                try location.device.createFolder(name: name, storageID: location.storageID, parent: parent)
+            }
+            location.rememberCreated(id, name: name, in: parent, isFolder: true)
             return id
         }, reply: Self.idReply(reply))
     }
@@ -756,7 +819,8 @@ final class AgentService: NSObject, MtpAgentXPC {
         perform(key, "rename(\(objectID))", { (location: Location) -> Void in
             let entry = try location.existing(objectID)
             try location.checkNameFree(newName, in: entry.parentID, excluding: objectID)
-            try location.device.rename(id: objectID, to: newName)
+            try location.write { try location.device.rename(id: objectID, to: newName) }
+            location.open.names.markUnread(objectID)
         }, reply: Self.voidReply(reply))
     }
 
@@ -765,7 +829,10 @@ final class AgentService: NSObject, MtpAgentXPC {
         perform(key, "move(\(objectID) → \(newParent))", { (location: Location) -> Void in
             let entry = try location.existing(objectID)
             try location.checkNameFree(entry.name, in: newParent, excluding: objectID)
-            try location.device.move(id: objectID, storageID: location.storageID, toParent: newParent)
+            try location.write {
+                try location.device.move(id: objectID, storageID: location.storageID, toParent: newParent)
+            }
+            location.open.names.markUnread(objectID)
         }, reply: Self.voidReply(reply))
     }
 }

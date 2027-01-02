@@ -118,7 +118,7 @@ mach service. (We drive launchd directly because BTM won't let `SMAppService`
 register a non-sandboxed helper.)
 
 The helper reads MTP folders on demand (`GetObjectHandles` + `GetObjectInfo`,
-uncached). Downloads stream the object (`GetObject`/`GetPartialObject`) into a
+uncached, except for the names it checks before it creates a file). Downloads stream the object (`GetObject`/`GetPartialObject`) into a
 file descriptor the extension passes over XPC; uploads do the reverse with
 `SendObject`. Progress and cancellation travel as `NSProgress`.
 

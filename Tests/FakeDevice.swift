@@ -72,12 +72,15 @@ final class FakeDevice: MtpDevice {
     var isOpen = false
     var supportsMove = true
     var failNext: MtpError?
+    /// Objects the device won't describe.
+    var unreadable: Set<UInt32> = []
     /// Events the next `pollEvents` returns.
     var pendingEvents: [DeviceEvent] = []
     /// When false, `close` reports that the handle couldn't be released safely.
     var releasable = true
 
     private(set) var objects: [UInt32: MtpEntry] = [:]
+    private(set) var listCount = 0
     private var nextID: UInt32 = 100
 
     init(name: String = "Fake Phone", serial: String? = "SER123", location: UInt64 = 1,
@@ -134,11 +137,13 @@ final class FakeDevice: MtpDevice {
 
     func list(storageID: UInt32, parent: UInt32) throws -> [MtpEntry] {
         try check()
+        listCount += 1
         return objects.values.filter { $0.storageID == storageID && $0.parentID == parent }.sorted { $0.id < $1.id }
     }
 
     func metadata(id: UInt32) throws -> MtpEntry? {
         try check()
+        if unreadable.contains(id) { throw MtpError(.failed, "unreadable") }
         return objects[id]
     }
 

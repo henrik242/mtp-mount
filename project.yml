@@ -102,6 +102,7 @@ targets:
       - App/Once.swift
       - Shared/MtpXPC.swift
       - Shared/Ids.swift
+      - Agent/FolderNames.swift
       - Agent/MtpDevice.swift
       - Agent/AgentService.swift
       - Agent/UsbClass.swift
