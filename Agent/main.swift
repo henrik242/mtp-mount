@@ -35,41 +35,66 @@ enum Domains {
         switch change {
         case .opened(let status):
             log.notice("opened \(status.name, privacy: .public) as \(status.key, privacy: .public)")
-            ensureDomain(status)
+            enqueue { await ensureDomain(status) }
         case .changed(let status):
             signal(status.key)
         case .lost(let key, let error):
             log.notice("lost \(key, privacy: .public) (\(error.rawValue)); removing its Finder location")
-            removeDomain(key)
+            enqueue { await removeDomain(key) }
+        }
+    }
+
+    /// The last queued change. Only touched on the agent's device queue.
+    private static var last: Task<Void, Never>?
+
+    /// Add and remove domains one at a time: a device that is plugged in
+    /// again must not find its old domain while that is being removed.
+    private static func enqueue(_ change: @escaping () async -> Void) {
+        last = Task { [last] in
+            await last?.value
+            await change()
         }
     }
 
     /// Remove a disconnected device's Finder location. The identifier is all
     /// that matters for removal, so the domain can be rebuilt from the key.
-    private static func removeDomain(_ key: String) {
-        NSFileProviderManager.remove(FP.domain(forDevice: key, name: key)) { error in
-            if let error {
-                log.notice("removing domain \(key, privacy: .public) from the helper failed (\(error.logDescription, privacy: .public)); asking the app")
-                launchAppToSyncDomains()
-            } else {
-                log.notice("removed domain \(key, privacy: .public)")
-            }
+    private static func removeDomain(_ key: String) async {
+        do {
+            let kept = try await FP.removeKeepingUploads(FP.domain(forDevice: key, name: key))
+            log.notice("removed domain \(key, privacy: .public)\(kept == nil ? "" : "; kept files that were not on the device yet", privacy: .public)")
+            // The app tells the user where they are.
+            if kept != nil { launchAppToSyncDomains() }
+        } catch {
+            log.notice("removing domain \(key, privacy: .public) from the helper failed (\(error.logDescription, privacy: .public)); asking the app")
+            launchAppToSyncDomains()
         }
     }
 
-    private static func ensureDomain(_ status: DeviceStatus) {
-        NSFileProviderManager.getDomainsWithCompletionHandler { domains, error in
-            if domains.contains(where: { $0.identifier.rawValue == status.key }) {
-                signal(status.key)
-                return
-            }
-            NSFileProviderManager.add(FP.domain(forDevice: status.key, name: status.name)) { error in
-                if let error {
-                    log.notice("adding domain \(status.key, privacy: .public) from the helper failed (\(error.logDescription, privacy: .public)); asking the app")
-                    launchAppToSyncDomains()
-                } else {
-                    log.notice("added domain \(status.key, privacy: .public)")
-                }
+    private static func ensureDomain(_ status: DeviceStatus) async {
+        let domains = (try? await NSFileProviderManager.domains()) ?? []
+        if domains.contains(where: { $0.identifier.rawValue == status.key }) {
+            signal(status.key)
+            resumeUploads(status.key)
+            return
+        }
+        do {
+            try await NSFileProviderManager.add(FP.domain(forDevice: status.key, name: status.name))
+            log.notice("added domain \(status.key, privacy: .public)")
+        } catch {
+            log.notice("adding domain \(status.key, privacy: .public) from the helper failed (\(error.logDescription, privacy: .public)); asking the app")
+            launchAppToSyncDomains()
+        }
+    }
+
+    /// The system waits longer and longer after `.serverUnreachable`. Tell it
+    /// that the device is back, once the failed request has been answered.
+    private static func resumeUploads(_ key: String) {
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            do {
+                try await FP.manager(forDevice: key)?.signalErrorResolved(NSFileProviderError(.serverUnreachable))
+            } catch {
+                log.debug("signalErrorResolved(\(key, privacy: .public)) failed: \(error.logDescription, privacy: .public)")
             }
         }
     }

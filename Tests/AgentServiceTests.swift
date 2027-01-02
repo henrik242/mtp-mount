@@ -123,15 +123,14 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertNil(list(on: gps).error)
     }
 
-    func testTransportErrorDropsSessionAndNextCallReopensWithNewSessionID() {
+    func testTransportErrorReopensTheSessionWithANewID() {
         let first = status()?.sessionID
         XCTAssertNotNil(first)
 
         phone.alive = false
         XCTAssertEqual(list().error?.mtpFailure, .disconnected)
-        XCTAssertFalse(phone.isOpen, "a dead transport must close the session")
+        XCTAssertEqual(phone.closeCount, 1, "a dead transport must close the session")
 
-        clock += AgentService.rescanInterval + 0.1
         XCTAssertNil(list().error)
         let second = status()?.sessionID
         XCTAssertNotNil(second)
@@ -557,12 +556,13 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertEqual(list(key: cardKey).entries?.map(\.name), ["Music"])
         XCTAssertEqual(bus.openCount, 1)
 
-        phone.alive = false
+        bus.detach(phone)
         XCTAssertEqual(list(key: cardKey).error?.mtpFailure, .disconnected)
         XCTAssertFalse(phone.isOpen)
         for key in [internalKey, cardKey] {
             XCTAssertTrue(changes.contains(.lost(key: key, error: .disconnected)))
         }
+        bus.attach(phone)
         phone.storages.reverse()
         hotplug()
         XCTAssertEqual(overview().device(cardKey)?.name, sd.name)
@@ -693,7 +693,7 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertEqual(phone.objects[folder]?.storageID, card.id)
         let source = try XCTUnwrap(FileHandle(forReadingAtPath: "/dev/null"))
         let (id, uploadError): (UInt32, NSError?) = call { reply in
-            service.upload(device: cardKey, parent: 0, name: "song", size: 10, from: source) { reply(($0, $1)) }
+            service.upload(device: cardKey, parent: 0, name: "song", size: 10, modified: 0, from: source) { reply(($0, $1)) }
         }
         XCTAssertNil(uploadError)
         let moveError: NSError? = call { service.move(device: cardKey, objectID: id, toParent: folder, reply: $0) }
@@ -818,7 +818,7 @@ final class AgentServiceTests: XCTestCase {
         phone.alive = false
         phone.pendingEvents = [.linkLost]
         poll()
-        XCTAssertFalse(phone.isOpen)
+        XCTAssertEqual(phone.closeCount, 1)
     }
 
     // MARK: - Objects
@@ -885,9 +885,222 @@ final class AgentServiceTests: XCTestCase {
         let handle = try XCTUnwrap(FileHandle(forReadingAtPath: "/dev/null"))
         let key = phone.key
         let (id, error): (UInt32, NSError?) = call { reply in
-            service.upload(device: key, parent: 0, name: "w.jpg", size: 10, from: handle) { reply(($0, $1)) }
+            service.upload(device: key, parent: 0, name: "w.jpg", size: 10, modified: 0, from: handle) { reply(($0, $1)) }
         }
         XCTAssertNil(error)
         XCTAssertEqual(phone.objects[id]?.name, "w.jpg")
+    }
+
+    // MARK: - Name checks
+
+    private func upload(_ name: String, to parent: UInt32 = 0) -> (id: UInt32, error: NSError?) {
+        let source = FileHandle(forReadingAtPath: "/dev/null")!
+        return call { reply in
+            service.upload(device: phone.key, parent: parent, name: name, size: 1, modified: 0, from: source) { reply(($0, $1)) }
+        }
+    }
+
+    func testManyUploadsToOneFolderListItOnce() {
+        let folder = phone.add("Music", folder: true)
+        for n in 1...50 { XCTAssertNil(upload("\(n).mp3", to: folder).error) }
+        XCTAssertEqual(phone.listCount, 1)
+        XCTAssertEqual(upload("7.MP3", to: folder).error?.mtpFailure, .nameCollision)
+        XCTAssertEqual(phone.listCount, 1)
+    }
+
+    func testNameCheckSeesChangesMadeOnTheDevice() {
+        XCTAssertNil(upload("a").error)
+        let added = phone.addOnDevice("b")
+        poll()
+        XCTAssertEqual(upload("B").error?.mtpFailure, .nameCollision)
+        phone.removeOnDevice(added)
+        poll()
+        XCTAssertNil(upload("b").error)
+        XCTAssertEqual(phone.listCount, 1)
+    }
+
+    func testNameCheckWithoutDeviceEvents() throws {
+        let old = upload("a").id
+        // Gone without an event: the clash is read again before it is refused.
+        try phone.delete(id: old)
+        XCTAssertNil(upload("a").error)
+        phone.add("b")
+        clock += FolderNames.minAge
+        XCTAssertEqual(upload("b").error?.mtpFailure, .nameCollision)
+    }
+
+    func testNameCheckFollowsRenameMoveAndDelete() {
+        let folder = phone.add("Dst", folder: true)
+        let id = upload("a").id
+        let key = phone.key
+        let renamed: NSError? = call { service.rename(device: key, objectID: id, to: "b", reply: $0) }
+        XCTAssertNil(renamed)
+        XCTAssertEqual(upload("b").error?.mtpFailure, .nameCollision)
+        XCTAssertNil(upload("a").error)
+        XCTAssertNil(upload("c", to: folder).error)
+        let moved: NSError? = call { service.move(device: key, objectID: id, toParent: folder, reply: $0) }
+        XCTAssertNil(moved)
+        XCTAssertEqual(upload("b", to: folder).error?.mtpFailure, .nameCollision)
+        XCTAssertNil(upload("b").error)
+        XCTAssertNil(delete(id, recursive: false))
+        XCTAssertNil(upload("b", to: folder).error)
+        XCTAssertEqual(phone.listCount, 2)
+    }
+
+    func testFailedUploadListsAgain() {
+        XCTAssertNil(upload("a").error)
+        phone.failNext = MtpError(.failed, "refused")
+        XCTAssertEqual(upload("b").error?.mtpFailure, .failed)
+        XCTAssertNil(upload("b").error)
+        XCTAssertEqual(phone.listCount, 2)
+    }
+
+    func testNameCheckEndsWithTwoNamesThatDifferInCase() {
+        // Dictionary order varies, so try many folders.
+        for n in 0..<60 {
+            let folder = phone.add("F\(n)", folder: true)
+            for k in 0..<n { phone.add("pad\(k)", parent: folder) }
+            phone.add("a.txt", parent: folder)
+            phone.add("A.txt", parent: folder)
+            XCTAssertEqual(upload("a.TXT", to: folder).error?.mtpFailure, .nameCollision)
+        }
+    }
+
+    func testUnreadableObjectDoesNotBlockUploads() {
+        XCTAssertNil(upload("a").error)
+        phone.unreadable = [777]
+        phone.pendingEvents = [.objectAdded(777)]
+        XCTAssertNil(upload("b").error)
+        XCTAssertEqual(upload("A").error?.mtpFailure, .nameCollision)
+    }
+
+    func testNameCheckSeesEventsNotPolledYet() {
+        XCTAssertNil(upload("a").error)
+        phone.addOnDevice("b")
+        XCTAssertEqual(upload("B").error?.mtpFailure, .nameCollision)
+    }
+
+    func testNameChecksKeepStorageAreasApart() {
+        phone.storages.append(card)
+        func toCard(_ name: String) -> NSError? {
+            let source = FileHandle(forReadingAtPath: "/dev/null")!
+            let (_, error): (UInt32, NSError?) = call { reply in
+                service.upload(device: cardKey, parent: 0, name: name, size: 1, modified: 0, from: source) { reply(($0, $1)) }
+            }
+            return error
+        }
+        XCTAssertNil(upload("a").error)
+        XCTAssertNil(toCard("a"))
+        XCTAssertEqual(toCard("A")?.mtpFailure, .nameCollision)
+        phone.add("z", storageID: card.id)
+        phone.pendingEvents = [.storageChanged]
+        XCTAssertEqual(toCard("z")?.mtpFailure, .nameCollision)
+    }
+
+    func testListingAgeGrowsWithTheTimeItTook() {
+        var names = FolderNames()
+        let folder = FolderNames.Folder(storageID: 1, parent: PTP.all)
+        names.set([], in: folder, started: clock, finished: clock + 20)
+        names.expire(at: clock + 219)
+        XCTAssertTrue(names.isListed(.init(storageID: 1, parent: 0)))
+        names.expire(at: clock + 220)
+        XCTAssertFalse(names.isListed(folder))
+    }
+
+    func testUploadRoundTripsDoNotGrowWithTheFolder() throws {
+        final class SimBus: MtpBus {
+            let sim = SimulatedMTPDevice()
+            func detect() throws -> [RawDeviceInfo] { [RawDeviceInfo(location: 1, vendor: 1, product: 2)] }
+            func open(_ device: RawDeviceInfo) throws -> MtpDevice { try NativeMtpDevice(transport: sim) }
+        }
+        let simBus = SimBus()
+        for n in 0..<200 { simBus.sim.add("old\(n)") }
+        let sim = AgentService(bus: simBus)
+        let data: Data? = call { reply in sim.overview { reply($0) } }
+        let key = try JSONDecoder().decode(AgentOverview.self, from: XCTUnwrap(data)).devices[0].key
+        func send(_ name: String) -> NSError? {
+            let source = FileHandle(forReadingAtPath: "/dev/null")!
+            let (_, error): (UInt32, NSError?) = call { reply in
+                sim.upload(device: key, parent: 0, name: name, size: 0, modified: 0, from: source) { reply(($0, $1)) }
+            }
+            return error
+        }
+        for n in 0..<100 { XCTAssertNil(send("new\(n)")) }
+        XCTAssertEqual(simBus.sim.operations.filter { $0 == PTP.Op.getObjectHandles }.count, 1)
+        XCTAssertLessThan(simBus.sim.operations.filter { $0 == PTP.Op.getObjectInfo }.count, 210)
+        simBus.sim.event(PTP.Event.objectAdded, simBus.sim.add("b"))
+        XCTAssertEqual(send("B")?.mtpFailure, .nameCollision)
+    }
+
+    // MARK: - Interrupted sessions
+
+    private var lost: [String] {
+        changes.compactMap { if case .lost(let key, _) = $0 { return key } else { return nil } }
+    }
+
+    func testFailedTransferKeepsTheLocationWhileAttached() {
+        let folder = phone.add("Music", folder: true)
+        XCTAssertNil(upload("a", to: folder).error)
+        phone.failNext = MtpError(.disconnected, "cancelled")
+        XCTAssertEqual(upload("b", to: folder).error?.mtpFailure, .disconnected)
+        XCTAssertEqual(lost, [])
+        XCTAssertNil(upload("b", to: folder).error)
+    }
+
+    func testLocationIsAddedAgainWhenHandlesChanged() {
+        let folder = phone.add("Music", folder: true)
+        XCTAssertNil(upload("a", to: folder).error)
+        bus.onOpen = { [unowned self] _ in self.phone.renumber() }
+        phone.failNext = MtpError(.disconnected, "link down")
+        _ = upload("b", to: folder)
+        XCTAssertEqual(lost, [phone.key])
+        guard case .opened? = changes.last else { return XCTFail("the location must come back") }
+    }
+
+    /// Break the session, and let the phone come back with other handles.
+    private func reconnectRenumbered() {
+        bus.onOpen = { [unowned self] _ in self.phone.renumber() }
+        phone.failNext = MtpError(.disconnected, "link down")
+        changes = []
+        _ = list()
+        _ = list()
+    }
+
+    func testFoldersOnlySeenInAListingAreChecked() {
+        phone.add("Music", folder: true)
+        _ = list()
+        reconnectRenumbered()
+        XCTAssertEqual(lost, [phone.key])
+    }
+
+    func testLocationIsNotReportedOpenBeforeItsHandlesAreChecked() {
+        phone.add("Music", folder: true)
+        _ = list()
+        reconnectRenumbered()
+        XCTAssertEqual(changes, [.lost(key: phone.key, error: .disconnected), .opened(status()!)])
+    }
+
+    func testRenamedFolderIsStillKnown() {
+        let folder = phone.add("Music", folder: true)
+        _ = list()
+        XCTAssertNil(call { service.rename(device: phone.key, objectID: folder, to: "Songs", reply: $0) } as NSError?)
+        phone.failNext = MtpError(.disconnected, "link down")
+        _ = list()
+        _ = list()
+        XCTAssertEqual(lost, [], "the same folder under its new name")
+        reconnectRenumbered()
+        XCTAssertEqual(lost, [phone.key])
+    }
+
+    func testLocationIsLostOnlyWhenADeviceThatCannotOpenIsUnplugged() {
+        _ = list()
+        bus.failures[phone.info.location] = MtpError(.failed, "no answer")
+        phone.failNext = MtpError(.disconnected, "link down")
+        _ = list()
+        XCTAssertEqual(lost, [])
+        bus.detach(phone)
+        clock += AgentService.rescanInterval
+        poll()
+        XCTAssertEqual(lost, [phone.key])
     }
 }

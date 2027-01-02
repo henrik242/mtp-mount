@@ -72,12 +72,25 @@ final class FakeDevice: MtpDevice {
     var isOpen = false
     var supportsMove = true
     var failNext: MtpError?
+    /// Objects the device won't describe.
+    var unreadable: Set<UInt32> = []
     /// Events the next `pollEvents` returns.
     var pendingEvents: [DeviceEvent] = []
     /// When false, `close` reports that the handle couldn't be released safely.
     var releasable = true
 
     private(set) var objects: [UInt32: MtpEntry] = [:]
+    private(set) var listCount = 0
+    private(set) var closeCount = 0
+
+    /// Give every object another handle, as a device may in a new session.
+    func renumber() {
+        func new(_ id: UInt32) -> UInt32 { id == 0 ? 0 : id + 1000 }
+        objects = Dictionary(uniqueKeysWithValues: objects.values.map {
+            (new($0.id), MtpEntry(id: new($0.id), parentID: new($0.parentID), storageID: $0.storageID, name: $0.name,
+                                  size: $0.size, isFolder: $0.isFolder, modified: $0.modified))
+        })
+    }
     private var nextID: UInt32 = 100
 
     init(name: String = "Fake Phone", serial: String? = "SER123", location: UInt64 = 1,
@@ -120,6 +133,7 @@ final class FakeDevice: MtpDevice {
     @discardableResult
     func close() -> Bool {
         isOpen = false
+        closeCount += 1
         return releasable
     }
 
@@ -134,11 +148,13 @@ final class FakeDevice: MtpDevice {
 
     func list(storageID: UInt32, parent: UInt32) throws -> [MtpEntry] {
         try check()
+        listCount += 1
         return objects.values.filter { $0.storageID == storageID && $0.parentID == parent }.sorted { $0.id < $1.id }
     }
 
     func metadata(id: UInt32) throws -> MtpEntry? {
         try check()
+        if unreadable.contains(id) { throw MtpError(.failed, "unreadable") }
         return objects[id]
     }
 
@@ -148,7 +164,7 @@ final class FakeDevice: MtpDevice {
     }
 
     func upload(fromFileDescriptor fd: Int32, storageID: UInt32, parent: UInt32, name: String, size: UInt64,
-                progress: TransferProgress?) throws -> UInt32 {
+                modified: Date, progress: TransferProgress?) throws -> UInt32 {
         try check()
         if let progress, !progress(size / 2, size) { throw MtpError(.cancelled, "cancelled") }
         return add(name, storageID: storageID, parent: parent, size: size)

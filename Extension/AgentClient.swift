@@ -98,7 +98,7 @@ final class AgentClient {
     // MARK: - Writes
 
     /// Upload a local file as a new object under `parent`. Returns the new MTP id.
-    func upload(parent: UInt32, name: String, source: URL, progress: Progress,
+    func upload(parent: UInt32, name: String, modified: Date?, source: URL, progress: Progress,
                 completion: @escaping (Result<UInt32, Error>) -> Void) {
         let size = ((try? FileManager.default.attributesOfItem(atPath: source.path))?[.size] as? UInt64) ?? 0
         guard let handle = try? FileHandle(forReadingFrom: source) else {
@@ -111,7 +111,8 @@ final class AgentClient {
         }
         guard let agent = proxy(fail) else { return }
         Self.reporting(to: progress) {
-            agent.upload(device: self.device, parent: parent, name: name, size: size, from: handle) { newID, error in
+            agent.upload(device: self.device, parent: parent, name: name, size: size,
+                         modified: modified?.timeIntervalSince1970 ?? 0, from: handle) { newID, error in
                 if let error { fail(FileProviderErrors.map(error)); return }
                 try? handle.close()
                 completion(.success(newID))

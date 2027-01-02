@@ -81,6 +81,9 @@ struct AgentOverview: Codable, Equatable {
     var message: String?
     /// The process holding a busy device, when the registry names it.
     var owner: UsbOwner?
+    /// The device reports no storage: it is locked or not in file transfer
+    /// mode. Optional, so that a helper of another version can leave it out.
+    var needsUnlock: Bool?
     /// Names of attached cameras that were left alone (see `.notFileDevice`).
     var ignoredDevices: [String] = []
     /// The running helper's own version, so the app can spot a stale helper.
@@ -238,8 +241,9 @@ extension NSError {
     // MARK: Writes
 
     /// Upload `size` bytes read from `source` as a new file `name` under `parent`.
+    /// `modified` is in seconds since 1970, or 0 if it isn't known.
     /// Replies with the new object id. Progress/cancellation as for `fetch`.
-    func upload(device: String, parent: UInt32, name: String, size: UInt64, from source: FileHandle,
+    func upload(device: String, parent: UInt32, name: String, size: UInt64, modified: Double, from source: FileHandle,
                 reply: @escaping (_ newObjectID: UInt32, _ error: NSError?) -> Void)
     /// Create a folder `name` under `parent`. Replies with the new folder id.
     func createFolder(device: String, parent: UInt32, name: String,

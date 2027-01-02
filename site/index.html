@@ -221,7 +221,7 @@
         <p>Use a USB <em>data</em> cable and unlock the device. On an Android phone, tap the USB
           notification and choose <strong>File transfer</strong>. The device appears under its own
           name (e.g. “Galaxy S25”) in MtpMount's window, and in Finder's sidebar after the next
-          step.</p>
+          step. macOS can show it as “MtpMount” in Finder instead.</p>
       </li>
       <li>
         <strong>Allow MtpMount in Finder (once)</strong>
@@ -263,10 +263,15 @@
     <ul>
       <li><strong>Several devices at once:</strong> if a device has internal storage and an SD card,
         you can open both as separate Finder locations.</li>
+      <li><strong>Dragging moves files:</strong> dragging files to a device moves them off your Mac.
+        Hold <kbd>⌥ Option</kbd> while you drag to copy them instead.</li>
+      <li><strong>Copies are sent in the background:</strong> Finder shows copied files at once.
+        Keep the device connected until the cloud icon is gone.</li>
       <li><strong>Cameras are left alone:</strong> a device whose storage is entirely a camera file
         system (DCF) is released right away, so Photos and Image Capture keep working.</li>
       <li><strong>Removed on unplug:</strong> when you unplug a device, its Finder locations
-        disappear until you reconnect it.</li>
+        disappear until you reconnect it. Files that were not sent yet are kept in a folder on your
+        Mac, and MtpMount shows you where.</li>
       <li><strong>No in-place edits:</strong> MTP has no partial writes, so to edit a file on the
         device, copy it to your Mac, edit it, and copy it back.</li>
     </ul>
@@ -287,10 +292,10 @@
 
       <dt>The device doesn't appear in Finder</dt>
       <dd>Make sure MtpMount is allowed in Finder (step 4), open MtpMount once with the device attached,
-        then use <strong>Settings → Reset</strong> in the window if it's still missing.</dd>
+        then use <strong>Settings → Reset Locations</strong> in the window if it's still missing.</dd>
 
       <dt>“The MtpMount helper isn't running”</dt>
-      <dd>Use <strong>Settings → Reinstall helper</strong>.</dd>
+      <dd>Click <strong>Reinstall Helper</strong>.</dd>
 
       <dt>Finder shows stale contents</dt>
       <dd>Use <strong>Settings → Refresh Finder</strong>.</dd>

@@ -222,6 +222,7 @@ final class SimulatedMTPDevice: PTPTransport {
                 return respond(PTP.Response.invalidParentObject, to: c)
             }
             let handle = add(info.filename, storage: p[0], parent: p[1], folder: info.isFolder)
+            objects[handle]?.modified = info.modified
             if !info.isFolder { announced = (handle, UInt64(info.compressedSize)) }
             respond(PTP.Response.ok, to: c, [p[0], p[1], handle])
         case PTP.Op.sendObjectPropList:

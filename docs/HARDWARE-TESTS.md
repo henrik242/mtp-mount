@@ -51,6 +51,16 @@ uploads:
 - [ ] Copy a >100 MB file to and from the device: Finder shows a progress bar
 - [ ] Cancel a large copy in Finder: the transfer stops and no partial file is left on the device
 - [ ] Unplug during a download: Finder reports an error, the agent reopens after replug
+- [ ] Copy a folder of 2,000+ small files to the device: the rate stays even, and MtpMount shows "Copying to the device: n of m files" until the cloud icon is gone
+- [ ] Unplug during that copy: MtpMount says some files weren't copied, and Show in Finder selects a folder with all the files that aren't on the device. With the app closed, it opens and says so
+- [ ] Reset Locations, and Uninstall, during that copy: the files that aren't on the device are kept and shown
+- [ ] During that copy, a small progress window opens, doesn't take the focus, and closes when all is sent. **Hide** hides it until the next copy
+- [ ] Copy a file with an old date to the device: note whether the device keeps the date (a Galaxy S25 gives it the current one)
+- [ ] Delete a large file in Finder while it is sent: macOS sends all of it first, then it is deleted from the device
+- [ ] Cancel one large file during that copy: the location stays in Finder and the other files are still sent, into the right folders
+- [ ] Take photos on the phone, and delete the target folder on the phone, during that copy
+- [ ] Unplug during that copy and replug at once, with the app closed: the location comes back
+- [ ] Unplug with nothing left to send: no such notice, and no folder is left behind. Also right after the last file is sent
 - [ ] Unplug during an upload: no truncated object remains after replug
 - [ ] Upload to a full device: Finder reports insufficient space
 

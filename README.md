@@ -35,7 +35,8 @@ drag **MtpMount** to **Applications** (it must run from there).
      at the top of the window.
 
    The device then opens in Finder and appears in the sidebar under its own
-   name (e.g. "Galaxy S25"; on macOS 14, under "MtpMount").
+   name (e.g. "Galaxy S25"). macOS can show it as "MtpMount" instead; an app
+   can't change that.
 
 ## Usage
 
@@ -47,10 +48,19 @@ within a few seconds.
   as **Phone** (internal storage) and **Phone - SD Card**, for example.
   Open either location in Finder or choose **Show in Finder** beside it in
   MtpMount. Both stay connected, so you can copy files between them.
+- Dragging files to a device moves them off your Mac. Hold **⌥ Option** while
+  you drag to copy them instead.
+- When you copy files to a device, Finder shows them at once, but they are sent
+  in the background. Keep the device connected until the cloud icon in Finder
+  is gone. MtpMount shows a small window with the progress. You can turn it off
+  in Settings.
 - You can connect several devices at once. Unplugging a device removes its
-  locations until you reconnect it.
+  locations until you reconnect it. MtpMount keeps files that were not sent yet
+  in a folder on your Mac, and shows you where.
 - Cameras are left to Photos and Image Capture: a device whose storage is all
   camera file system (DCF) is released right away.
+- MtpMount sends the date of each file smaller than 4 GB, but some phones give
+  copied files the current date instead (a Galaxy S25, for example).
 - No in-place edits (MTP has no partial writes): copy the file to your Mac,
   edit it, copy it back.
 
@@ -60,6 +70,8 @@ within a few seconds.
   and any maker's sync app. If Image Capture or Photos opens when you plug the
   device in, open Image Capture, select the device and set "Connecting this
   device opens" to **No application**. Then reconnect.
+- **"Unlock the device"**: unlock it, and on a phone choose **File transfer** in
+  the USB notification.
 - **"The macOS camera service is using a device"**: the macOS camera service
   (`ptpcamerad`) can claim a phone before MtpMount does. Click **Release
   Device** in MtpMount. This stops the service and opens the device. It also
@@ -76,7 +88,7 @@ within a few seconds.
   try another port or cable.
 - **The device doesn't appear in Finder**: check MtpMount is allowed in Finder
   (Install step 3),
-  open MtpMount with the device attached, then try **Settings → Reset**.
+  open MtpMount with the device attached, then try **Settings → Reset Locations**.
 - **"Couldn't show the device in Finder"**: MtpMount opened the device, but
   macOS refused to add its location. Check that MtpMount is in Applications
   and allowed under System Settings > General > Login Items & Extensions,
@@ -85,7 +97,7 @@ within a few seconds.
   repository. It writes a text file to your Desktop with versions, the
   helper's state, USB owners and recent log lines. Check it, then attach it
   to the issue.
-- **"The MtpMount helper isn't running"**: **Settings → Reinstall helper**.
+- **"The MtpMount helper isn't running"**: click **Reinstall Helper**.
 - **Finder shows stale contents**: **Settings → Refresh Finder**.
 - **A folder shows as an app and won't open**: macOS treats a folder whose
   name ends in `.app` as an application (common in `Android/data`), and hides
@@ -97,7 +109,8 @@ If you installed with Homebrew, run `brew uninstall --zap --cask mtp-mount`.
 Otherwise open MtpMount and choose **Settings → Uninstall…**. Either
 way MtpMount removes its helper, Finder locations, extension data and
 settings, and unregisters itself so it no longer shows under Login Items &
-Extensions. **Uninstall…** also moves the app to the Trash.
+Extensions. **Uninstall…** also moves the app to the Trash. If some files were
+not on a device yet, MtpMount shows the folder that has them.
 
 ## Architecture
 
@@ -118,7 +131,7 @@ mach service. (We drive launchd directly because BTM won't let `SMAppService`
 register a non-sandboxed helper.)
 
 The helper reads MTP folders on demand (`GetObjectHandles` + `GetObjectInfo`,
-uncached). Downloads stream the object (`GetObject`/`GetPartialObject`) into a
+uncached, except for the names it checks before it creates a file). Downloads stream the object (`GetObject`/`GetPartialObject`) into a
 file descriptor the extension passes over XPC; uploads do the reverse with
 `SendObject`. Progress and cancellation travel as `NSProgress`.
 

@@ -55,6 +55,16 @@ final class PTPSession {
     /// a cancelled data phase `MtpError(.cancelled)`.
     @discardableResult
     func transact(_ code: UInt16, _ params: [UInt32] = [], data: DataPhase = .none) throws -> [UInt32] {
+        // Before the command: once the device waits for data, a cancel ends
+        // the session.
+        var first = Data()
+        if case .dataOut(let length, let source) = data, length > 0 {
+            guard let chunk = try source(Self.chunkSize - PTP.headerSize) else {
+                throw MtpError(.cancelled, "Cancelled.")
+            }
+            guard !chunk.isEmpty else { throw Self.sizeChanged }
+            first = chunk
+        }
         let tid = nextTransactionID
         nextTransactionID = nextTransactionID == PTP.all - 1 ? 1 : nextTransactionID + 1
         try transport.write(PTPContainer(type: .command, code: code, transactionID: tid, params: params).encoded())
@@ -64,7 +74,7 @@ final class PTPSession {
         case .none:
             break
         case .dataOut(let length, let source):
-            try sendData(code: code, tid: tid, length: length, source: source)
+            try sendData(code: code, tid: tid, length: length, first: first, source: source)
         case .dataIn(let sink):
             pending = try receiveData(tid: tid, sink: sink)
         }
@@ -83,20 +93,14 @@ final class PTPSession {
 
     // MARK: - Phases
 
-    private func sendData(code: UInt16, tid: UInt32, length: UInt64, source: Source) throws {
+    private static let sizeChanged = MtpError(.failed, "The file changed size while it was being sent.")
+
+    private func sendData(code: UInt16, tid: UInt32, length: UInt64, first: Data, source: Source) throws {
         let header = PTPContainer.dataHeader(code: code, transactionID: tid, payloadLength: length)
         // Header and the first payload bytes go in one transfer: some devices
         // require the header not to arrive on its own.
-        var sent: UInt64 = 0
-        var first = header
-        if length > 0 {
-            guard let chunk = try source(Self.chunkSize - header.count) else {
-                throw MtpError(.cancelled, "Cancelled.")
-            }
-            first.append(chunk)
-            sent += UInt64(chunk.count)
-        }
-        try transport.write(first)
+        try transport.write(header + first)
+        var sent = UInt64(first.count)
         while sent < length {
             guard let chunk = try source(Self.chunkSize) else {
                 try cancel(tid)
@@ -108,7 +112,7 @@ final class PTPSession {
         }
         if sent != length {
             try cancel(tid)
-            throw MtpError(.failed, "The file changed size while it was being sent.")
+            throw Self.sizeChanged
         }
         // A transfer that ends exactly on a packet boundary needs a
         // zero-length packet to be seen as complete.
@@ -379,7 +383,7 @@ final class NativeMtpDevice: MtpDevice {
     }
 
     func upload(fromFileDescriptor fd: Int32, storageID: UInt32, parent: UInt32, name: String, size: UInt64,
-                progress: TransferProgress?) throws -> UInt32 {
+                modified: Date, progress: TransferProgress?) throws -> UInt32 {
         try run("Uploading “\(name)”") {
             let parentArg = Self.createParent(parent)
             let handle: UInt32
@@ -397,7 +401,7 @@ final class NativeMtpDevice: MtpDevice {
             } else {
                 let objectInfo = PTPObjectInfo(storageID: storageID, format: PTP.Format.undefined,
                                                compressedSize: UInt32(size), parent: parentArg,
-                                               filename: name, modified: PTPDate.format(Date()))
+                                               filename: name, modified: PTPDate.format(modified))
                 let payload = objectInfo.encoded()
                 let out = try session.transact(PTP.Op.sendObjectInfo, [storageID, parentArg],
                                                data: .dataOut(length: UInt64(payload.count), Self.source(payload)))
