@@ -155,9 +155,12 @@ private struct MenuBarLabel: View {
     var body: some View {
         let connected = controller.rows.filter(\.connected).count
         let attention = controller.attention
-        Image(systemName: attention == nil ? "cable.connector" : "exclamationmark.triangle")
+        let noDevice = controller.checked && connected == 0
+        Image(systemName: attention != nil ? "exclamationmark.triangle"
+              : noDevice ? "cable.connector.slash" : "cable.connector")
             .accessibilityLabel("MtpMount: " + (attention
-                ?? "\(connected) Finder location\(connected == 1 ? "" : "s") connected"))
+                ?? (noDevice ? "no device connected"
+                    : "\(connected) Finder location\(connected == 1 ? "" : "s") connected")))
             .task {
                 while !Task.isCancelled {
                     await controller.refresh()
@@ -192,7 +195,7 @@ private struct MenuContent: View {
                     Label("Checking for devices…", systemImage: "ellipsis.circle").foregroundStyle(.secondary)
                 } else if controller.problem == .none {
                     VStack(alignment: .leading, spacing: 4) {
-                        Label("No device connected", systemImage: "cable.connector")
+                        Label("No device connected", systemImage: "cable.connector.slash")
                         Text(connectHint).font(.callout).fixedSize(horizontal: false, vertical: true)
                     }
                     .foregroundStyle(.secondary)
@@ -264,7 +267,7 @@ private struct StatusWindow: View {
                     ContentUnavailableView { Label("Checking for devices…", systemImage: "ellipsis.circle") }
                 } else if controller.problem == .none {
                     ContentUnavailableView {
-                        Label("No Device Connected", systemImage: "cable.connector")
+                        Label("No Device Connected", systemImage: "cable.connector.slash")
                     } description: {
                         Text(connectHint
                              + (controller.extensionEnabledOnce ? "" : "\n\nMtpMount will then ask you to allow it in Finder, once."))
