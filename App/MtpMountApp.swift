@@ -316,7 +316,7 @@ private struct WarningsView: View {
         FinderFailureNotice(compact: compact)
         ForEach(controller.keptUploads, id: \.self) { folder in
             Notice(symbol: "tray.full.fill", tint: .orange, title: "Some files weren't copied to the device",
-                   detail: "Their location in Finder was removed before they were sent. They are in “\(folder.lastPathComponent)” on your Mac.") {
+                   detail: "Their location in Finder was removed before they were sent. They are in “\(folder.lastPathComponent)” on your Mac, maybe with files that were sent.") {
                 HStack {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
                     Button("Dismiss") { controller.dismissKeptUploads(folder) }

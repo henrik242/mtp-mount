@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+import FileProvider
 import XCTest
 
 final class UploadTests: XCTestCase {
@@ -73,18 +74,40 @@ final class UploadTests: XCTestCase {
         let kept = KeptUploads(defaults: defaults)
         let domain = FP.domain(forDevice: "mtp-X", name: "X")
 
-        let empty = try await FP.removeKeepingUploads(domain, kept: kept) { _, _ in folder }
+        let empty = try await FP.removeKeepingUploads(domain, kept: kept, hasUnsent: { _ in true }) { _, _ in folder }
         XCTAssertNil(empty)
-        let none = try await FP.removeKeepingUploads(domain, kept: kept) { _, _ in nil }
+        let none = try await FP.removeKeepingUploads(domain, kept: kept, hasUnsent: { _ in true }) { _, _ in nil }
         XCTAssertNil(none)
         XCTAssertEqual(kept.folders, [])
 
         try Data("x".utf8).write(to: folder.appendingPathComponent("a"))
-        let found = try await FP.removeKeepingUploads(domain, kept: kept) { _, mode in
+        let found = try await FP.removeKeepingUploads(domain, kept: kept, hasUnsent: { _ in true }) { _, mode in
             XCTAssertEqual(mode, .preserveDirtyUserData)
             return folder
         }
         XCTAssertEqual(found, folder)
+        kept.forget(folder)
+
+        var used: NSFileProviderManager.DomainRemovalMode?
+        let sent = try await FP.removeKeepingUploads(domain, kept: kept, hasUnsent: { _ in false }) { _, mode in
+            used = mode
+            return folder
+        }
+        XCTAssertNil(sent)
+        XCTAssertEqual(used, .removeAll)
+        XCTAssertEqual(kept.folders, [])
+        kept.add(folder)
         XCTAssertEqual(kept.folders.map(\.path), [folder.path])
+    }
+
+    func testFilesAreUnsentUnlessTheSystemSaysOtherwise() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data().write(to: folder.appendingPathComponent(".DS_Store"))
+        XCTAssertFalse(UnsentFiles.exist(below: folder))
+        try Data("x".utf8).write(to: folder.appendingPathComponent("a"))
+        XCTAssertTrue(UnsentFiles.exist(below: folder))
+        XCTAssertTrue(UnsentFiles.exist(below: folder.appendingPathComponent("missing")))
     }
 }

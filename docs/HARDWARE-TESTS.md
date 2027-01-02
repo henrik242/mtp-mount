@@ -57,7 +57,7 @@ uploads:
 - [ ] Cancel one large file during that copy: the location stays in Finder and the other files are still sent, into the right folders
 - [ ] Take photos on the phone, and delete the target folder on the phone, during that copy
 - [ ] Unplug during that copy and replug at once, with the app closed: the location comes back
-- [ ] Unplug with nothing left to send: no such notice, and no folder is left behind
+- [ ] Unplug with nothing left to send: no such notice, and no folder is left behind. Also right after the last file is sent
 - [ ] Unplug during an upload: no truncated object remains after replug
 - [ ] Upload to a full device: Finder reports insufficient space
 

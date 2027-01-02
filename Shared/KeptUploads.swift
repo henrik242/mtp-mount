@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import FileProvider
 import Foundation
+import os
 
 /// Files that were not on the device yet when their location was removed. Finder
 /// copies into the Mac's own copy of the location first, and the system
@@ -56,16 +57,80 @@ struct KeptUploads {
     }
 }
 
+/// Finds items that the system hasn't sent to the device.
+/// `enumeratorForPendingItems` can't be used: it is empty during an upload.
+enum UnsentFiles {
+    private static let log = Logger(subsystem: MtpAgentConfig.logSubsystem, category: "domains")
+
+    /// True as well if the location can't be read.
+    static func exist(in domain: NSFileProviderDomain) async -> Bool {
+        do {
+            guard let root = try await NSFileProviderManager(for: domain)?.getUserVisibleURL(for: .rootContainer) else {
+                return true
+            }
+            let scoped = root.startAccessingSecurityScopedResource()
+            defer { if scoped { root.stopAccessingSecurityScopedResource() } }
+            return exist(below: root)
+        } catch {
+            log.error("can't look for unsent files: \(error.logDescription, privacy: .public)")
+            return true
+        }
+    }
+
+    /// Anything that the system doesn't say is uploaded counts as unsent.
+    static func exist(below root: URL) -> Bool {
+        // Don't fetch anything: the device is usually gone.
+        let policy = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
+        setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD,
+                       IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+        defer { setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, policy) }
+
+        var unreadable: String?
+        let trash = root.appendingPathComponent(".Trash").path
+        guard let all = FileManager.default.enumerator(
+            at: root, includingPropertiesForKeys: [.ubiquitousItemIsUploadedKey], errorHandler: { url, error in
+                // A folder that is only on the device has nothing unsent. The
+                // system's own .Trash can't be read, and we offer no trash.
+                if isDataless(url) || url.path == trash { return true }
+                unreadable = error.logDescription
+                return false
+            }) else { return true }
+        for case let url as URL in all where url.lastPathComponent != ".DS_Store" && url.path != trash {
+            let values = try? url.resourceValues(forKeys: [.ubiquitousItemIsUploadedKey, .ubiquitousItemUploadingErrorKey])
+            if values?.ubiquitousItemIsUploaded != true {
+                let reason = values?.ubiquitousItemUploadingError?.logDescription ?? "not uploaded"
+                log.notice("found an unsent file: \(url.lastPathComponent, privacy: .private) (\(reason, privacy: .public))")
+                return true
+            }
+        }
+        if let unreadable { log.error("can't look for unsent files: \(unreadable, privacy: .public)") }
+        return unreadable != nil
+    }
+
+    private static func isDataless(_ url: URL) -> Bool {
+        var info = stat()
+        return lstat(url.path, &info) == 0 && info.st_flags & UInt32(SF_DATALESS) != 0
+    }
+}
+
 extension FP {
     /// Remove a location, but keep the files that aren't on the device yet.
     /// Returns the folder they are in, if there are any.
+    ///
+    /// `.preserveDirtyUserData` keeps every file that is on the Mac, also those
+    /// that were sent, so it is used only when something is not sent.
     @discardableResult
     static func removeKeepingUploads(
         _ domain: NSFileProviderDomain, kept: KeptUploads = .shared,
+        hasUnsent: (NSFileProviderDomain) async -> Bool = { await UnsentFiles.exist(in: $0) },
         remove: (NSFileProviderDomain, NSFileProviderManager.DomainRemovalMode) async throws -> URL? = {
             try await NSFileProviderManager.remove($0, mode: $1)
         }
     ) async throws -> URL? {
+        guard await hasUnsent(domain) else {
+            _ = try await remove(domain, .removeAll)
+            return nil
+        }
         guard let folder = try await remove(domain, .preserveDirtyUserData), KeptUploads.hasFiles(folder) else {
             return nil
         }
