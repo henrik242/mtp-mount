@@ -95,6 +95,7 @@ final class DomainController: ObservableObject {
     /// Session per device last time we looked, to signal domains on changes.
     private var lastSessions: [String: String] = [:]
     private var onboarding = EnableOnboarding()
+    private var detachedLocations = DetachedLocations()
 
     /// Where the app runs from. Outside /Applications (e.g. straight from the
     /// DMG, or translocated by Gatekeeper) the helper path would go stale.
@@ -290,9 +291,12 @@ final class DomainController: ObservableObject {
     func refresh() async {
         if refreshing { return }
         refreshing = true
+        let firstTime = !checked
         defer {
             refreshing = false
             let kept = KeptUploads.shared.folders
+            // Tell at once about new ones, whoever kept them.
+            if !firstTime, !Set(kept).isSubset(of: keptUploads) { requestWindow() }
             if kept != keptUploads { keptUploads = kept }
         }
         let overview = await statusClient.overview()
@@ -410,16 +414,22 @@ final class DomainController: ObservableObject {
         // device is gone -- and no device is busy: a busy device is still
         // plugged in, but the helper can't name it until it opens it.
         if agentResponsive && !problem.keepsLocations {
-            for domain in domains where FP.locationKey(of: domain) != nil && !attachedKeys.contains(domain.identifier.rawValue) {
+            let detached = Set(domains.filter { FP.locationKey(of: $0) != nil }.map(\.identifier.rawValue))
+                .subtracting(attachedKeys)
+            let overdue = detachedLocations.update(detached, now: Date())
+            // The helper starts the app this way when it can't do it itself.
+            let asked = CommandLine.arguments.contains(MtpAgentConfig.syncDomainsArgument)
+            for domain in domains where (asked ? detached : overdue).contains(domain.identifier.rawValue) {
                 log.notice("removing location for detached device \(domain.identifier.rawValue, privacy: .public)")
                 do {
-                    // Tell at once: the helper opens the app only for what it keeps itself.
-                    if try await FP.removeKeepingUploads(domain) != nil { requestWindow() }
+                    try await FP.removeKeepingUploads(domain)
                 } catch {
                     log.error("removing \(domain.identifier.rawValue, privacy: .public) failed: \(error.logDescription, privacy: .public)")
                 }
             }
-            domains.removeAll { FP.locationKey(of: $0) != nil && !attachedKeys.contains($0.identifier.rawValue) }
+            domains.removeAll { detached.contains($0.identifier.rawValue) }
+        } else {
+            _ = detachedLocations.update([], now: Date())
         }
 
         // Signal domains whose device session changed (attached, replugged,

@@ -101,6 +101,7 @@ targets:
       - App/AgentProblem.swift
       - App/AppLog.swift
       - App/Once.swift
+      - App/DetachedLocations.swift
       - App/UploadPanel.swift
       - App/UploadStatus.swift
       - Shared/MtpXPC.swift

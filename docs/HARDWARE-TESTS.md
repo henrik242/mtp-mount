@@ -56,6 +56,7 @@ uploads:
 - [ ] Reset Locations, and Uninstall, during that copy: the files that aren't on the device are kept and shown
 - [ ] During that copy, a small progress window opens, doesn't take the focus, and closes when all is sent. **Hide** hides it until the next copy
 - [ ] Copy a file with an old date to the device: note whether the device keeps the date (a Galaxy S25 gives it the current one)
+- [ ] Delete a large file in Finder while it is sent: macOS sends all of it first, then it is deleted from the device
 - [ ] Cancel one large file during that copy: the location stays in Finder and the other files are still sent, into the right folders
 - [ ] Take photos on the phone, and delete the target folder on the phone, during that copy
 - [ ] Unplug during that copy and replug at once, with the app closed: the location comes back

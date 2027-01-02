@@ -166,4 +166,17 @@ final class UploadTests: XCTestCase {
         kept.forget(folders[0])
         XCTAssertEqual(kept.folders.count, folders.count - 1)
     }
+
+    func testTheAppRemovesALocationOnlyIfTheHelperDidNot() {
+        var locations = DetachedLocations()
+        let start = Date()
+        func update(_ detached: Set<String>, at seconds: TimeInterval) -> Set<String> {
+            locations.update(detached, now: start.addingTimeInterval(seconds))
+        }
+        XCTAssertEqual(update(["a"], at: 0), [])
+        XCTAssertEqual(update(["a", "b"], at: 59), [])
+        XCTAssertEqual(update(["a", "b"], at: 60), ["a"])
+        XCTAssertEqual(update(["b"], at: 61), [], "the device is back")
+        XCTAssertEqual(update(["a", "b"], at: 119), ["b"], "the time starts again")
+    }
 }
