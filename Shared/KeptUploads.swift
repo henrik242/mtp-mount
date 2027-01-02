@@ -64,10 +64,13 @@ enum UnsentFiles {
 
     /// True as well if the location can't be read.
     static func exist(in domain: NSFileProviderDomain) async -> Bool {
+        guard let manager = NSFileProviderManager(for: domain) else { return true }
+        if await isSending(manager) {
+            log.notice("files are still being sent")
+            return true
+        }
         do {
-            guard let root = try await NSFileProviderManager(for: domain)?.getUserVisibleURL(for: .rootContainer) else {
-                return true
-            }
+            let root = try await manager.getUserVisibleURL(for: .rootContainer)
             let scoped = root.startAccessingSecurityScopedResource()
             defer { if scoped { root.stopAccessingSecurityScopedResource() } }
             return exist(below: root)
@@ -75,6 +78,18 @@ enum UnsentFiles {
             log.error("can't look for unsent files: \(error.logDescription, privacy: .public)")
             return true
         }
+    }
+
+    /// A quick answer for the usual case: looking at every file takes long if
+    /// there are thousands. The system needs a moment to fill in the progress.
+    private static func isSending(_ manager: NSFileProviderManager) async -> Bool {
+        let progress = manager.globalProgress(for: .uploading)
+        defer { withExtendedLifetime(manager) {} }
+        for _ in 0..<10 {
+            if !progress.isFinished, let total = progress.fileTotalCount, total > 0 { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return false
     }
 
     /// Anything that the system doesn't say is uploaded counts as unsent.
@@ -88,7 +103,7 @@ enum UnsentFiles {
         var unreadable: String?
         let trash = root.appendingPathComponent(".Trash").path
         guard let all = FileManager.default.enumerator(
-            at: root, includingPropertiesForKeys: [.ubiquitousItemIsUploadedKey], errorHandler: { url, error in
+            at: root, includingPropertiesForKeys: nil, errorHandler: { url, error in
                 // A folder that is only on the device has nothing unsent. The
                 // system's own .Trash can't be read, and we offer no trash.
                 if isDataless(url) || url.path == trash { return true }
@@ -96,8 +111,10 @@ enum UnsentFiles {
                 return false
             }) else { return true }
         for case let url as URL in all where url.lastPathComponent != ".DS_Store" && url.path != trash {
-            let values = try? url.resourceValues(forKeys: [.ubiquitousItemIsUploadedKey, .ubiquitousItemUploadingErrorKey])
-            if values?.ubiquitousItemIsUploaded != true {
+            // What is only on the device is sent. Asking the system is slow.
+            if isDataless(url) { continue }
+            if (try? url.resourceValues(forKeys: [.ubiquitousItemIsUploadedKey]))?.ubiquitousItemIsUploaded != true {
+                let values = try? url.resourceValues(forKeys: [.ubiquitousItemUploadingErrorKey])
                 let reason = values?.ubiquitousItemUploadingError?.logDescription ?? "not uploaded"
                 log.notice("found an unsent file: \(url.lastPathComponent, privacy: .private) (\(reason, privacy: .public))")
                 return true

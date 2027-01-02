@@ -403,7 +403,8 @@ final class DomainController: ObservableObject {
             for domain in domains where FP.locationKey(of: domain) != nil && !attachedKeys.contains(domain.identifier.rawValue) {
                 log.notice("removing location for detached device \(domain.identifier.rawValue, privacy: .public)")
                 do {
-                    try await FP.removeKeepingUploads(domain)
+                    // Tell at once: the helper opens the app only for what it keeps itself.
+                    if try await FP.removeKeepingUploads(domain) != nil { requestWindow() }
                 } catch {
                     log.error("removing \(domain.identifier.rawValue, privacy: .public) failed: \(error.logDescription, privacy: .public)")
                 }
