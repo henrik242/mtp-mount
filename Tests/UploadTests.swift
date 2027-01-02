@@ -144,4 +144,26 @@ final class UploadTests: XCTestCase {
         XCTAssertNil(stall.check(nil, now: start.addingTimeInterval(63)))
         XCTAssertFalse(try check(done: 2, at: 200).stalled, "a new upload")
     }
+
+    func testKeptFoldersAddedByTwoProcessesAreBothListed() throws {
+        let suite = "no.synth.mtpmount.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let folders = try (0..<20).map { _ in
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            return url
+        }
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            folders.forEach { try? FileManager.default.removeItem(at: $0) }
+        }
+        // No lock is shared, as between the app and the helper.
+        DispatchQueue.concurrentPerform(iterations: folders.count) {
+            KeptUploads(defaults: UserDefaults(suiteName: suite)!).add(folders[$0])
+        }
+        let kept = KeptUploads(defaults: defaults)
+        XCTAssertEqual(kept.folders.map(\.path), folders.map(\.path).sorted())
+        kept.forget(folders[0])
+        XCTAssertEqual(kept.folders.count, folders.count - 1)
+    }
 }

@@ -10,9 +10,9 @@ import os
 /// The helper and the app both remove locations; the list is in the helper's
 /// preferences, which both can use (neither is sandboxed).
 struct KeptUploads {
-    private static let defaultsKey = "keptUploads"
-    /// Two storage areas can be removed at once.
-    private static let lock = NSLock()
+    /// One key for each folder: the app and the helper can add at the same
+    /// time, and would overwrite each other's change to a shared list.
+    private static let keyPrefix = "keptUploads:"
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults) { self.defaults = defaults }
@@ -26,22 +26,18 @@ struct KeptUploads {
 
     /// Folders with kept files that still exist.
     var folders: [URL] {
-        paths.filter { FileManager.default.fileExists(atPath: $0) }.map { URL(fileURLWithPath: $0) }
+        defaults.dictionaryRepresentation().keys
+            .filter { $0.hasPrefix(Self.keyPrefix) }
+            .map { String($0.dropFirst(Self.keyPrefix.count)) }
+            .filter { FileManager.default.fileExists(atPath: $0) }
+            .sorted()
+            .map { URL(fileURLWithPath: $0) }
     }
 
-    private var paths: [String] { defaults.stringArray(forKey: Self.defaultsKey) ?? [] }
-
-    func add(_ folder: URL) {
-        Self.lock.withLock {
-            guard !paths.contains(folder.path) else { return }
-            defaults.set(paths + [folder.path], forKey: Self.defaultsKey)
-        }
-    }
+    func add(_ folder: URL) { defaults.set(true, forKey: Self.keyPrefix + folder.path) }
 
     /// Stop telling the user about `folder`. The files stay.
-    func forget(_ folder: URL) {
-        Self.lock.withLock { defaults.set(paths.filter { $0 != folder.path }, forKey: Self.defaultsKey) }
-    }
+    func forget(_ folder: URL) { defaults.removeObject(forKey: Self.keyPrefix + folder.path) }
 
     /// Whether there is a file anywhere below `folder`. True if it can't be
     /// read: better to mention an empty folder than to hide files.
