@@ -81,6 +81,16 @@ final class FakeDevice: MtpDevice {
 
     private(set) var objects: [UInt32: MtpEntry] = [:]
     private(set) var listCount = 0
+    private(set) var closeCount = 0
+
+    /// Give every object another handle, as a device may in a new session.
+    func renumber() {
+        func new(_ id: UInt32) -> UInt32 { id == 0 ? 0 : id + 1000 }
+        objects = Dictionary(uniqueKeysWithValues: objects.values.map {
+            (new($0.id), MtpEntry(id: new($0.id), parentID: new($0.parentID), storageID: $0.storageID, name: $0.name,
+                                  size: $0.size, isFolder: $0.isFolder, modified: $0.modified))
+        })
+    }
     private var nextID: UInt32 = 100
 
     init(name: String = "Fake Phone", serial: String? = "SER123", location: UInt64 = 1,
@@ -123,6 +133,7 @@ final class FakeDevice: MtpDevice {
     @discardableResult
     func close() -> Bool {
         isOpen = false
+        closeCount += 1
         return releasable
     }
 

@@ -20,7 +20,7 @@ final class AgentProblemTests: XCTestCase {
         let problem = AgentProblem(overview(.deviceBusy, "held", owner: camerad))
         XCTAssertEqual(problem, .busy(message: "held", owner: camerad))
         XCTAssertTrue(problem.keepsLocations, "a busy device is plugged in: its location stays")
-        XCTAssertFalse(AgentProblem(overview(.failed, "x")).keepsLocations)
+        XCTAssertTrue(AgentProblem(overview(.failed, "x")).keepsLocations, "so is one that can't be opened")
         XCTAssertFalse(AgentProblem.agentUnavailable.keepsLocations)
     }
 }

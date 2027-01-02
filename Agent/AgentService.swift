@@ -67,6 +67,7 @@ final class AgentService: NSObject, MtpAgentXPC {
     private var ptpCameras: Set<UInt64> = []
     private var devices: [String: OpenDevice] = [:]
     private var locations: [String: Location] = [:]
+    private var interrupted: [String: Interrupted] = [:]
     private var eventTimer: DispatchSourceTimer?
 
     /// Called on the device queue for each affected File Provider domain.
@@ -108,6 +109,30 @@ final class AgentService: NSObject, MtpAgentXPC {
 
     // MARK: - Devices
 
+    struct KnownFolder: Equatable {
+        let storageID: UInt32
+        let parent: UInt32
+        let name: String
+
+        init(storageID: UInt32, parent: UInt32, name: String) {
+            self.storageID = storageID
+            self.parent = parent == PTP.all ? MtpAgentConfig.rootParent : parent
+            self.name = name
+        }
+
+        init(_ entry: MtpEntry) {
+            self.init(storageID: entry.storageID, parent: entry.parentID, name: entry.name)
+        }
+    }
+
+    /// A location whose session failed. It stays in Finder while its device
+    /// is plugged in.
+    private struct Interrupted {
+        let usbLocation: UInt64
+        let error: MtpFailure
+        let folders: [UInt32: KnownFolder]
+    }
+
     /// One open device and its change journal.
     private final class OpenDevice {
         enum Change { case updated(UInt32), deleted(UInt32, storageID: UInt32?), rescan }
@@ -129,6 +154,8 @@ final class AgentService: NSObject, MtpAgentXPC {
         /// Positions at or below this are no longer covered by the journal.
         var journalFloor: UInt64 = 0
         var names = FolderNames()
+        /// Folders as last read, to see if a new session has the same handles.
+        var folders: [UInt32: KnownFolder] = [:]
         let now: () -> Date
 
         init(key: String, raw: RawDeviceInfo, device: MtpDevice, sessionID: String, now: @escaping () -> Date) {
@@ -183,6 +210,7 @@ final class AgentService: NSObject, MtpAgentXPC {
             }
             open.remember(id, on: storageID)
             open.names.update(entry)
+            if entry.isFolder { open.folders[id] = .init(entry) }
             return entry
         }
 
@@ -248,6 +276,7 @@ final class AgentService: NSObject, MtpAgentXPC {
                 return
             }
             open.remember(id, on: storageID)
+            if isFolder { open.folders[id] = .init(storageID: storageID, parent: parent, name: name) }
             open.names.update(MtpEntry(id: id, parentID: parent, storageID: storageID, name: name,
                                        size: 0, isFolder: isFolder, modified: 0))
         }
@@ -263,6 +292,7 @@ final class AgentService: NSObject, MtpAgentXPC {
             }
             try write { try device.delete(id: id) }
             open.names.remove(id)
+            open.folders[id] = nil
         }
     }
 
@@ -394,7 +424,34 @@ final class AgentService: NSObject, MtpAgentXPC {
             knownDevices.remember(raw)
             syncLocations(open)
         }
+        settleInterrupted(attached: attachedLocations)
         autoRelease()
+    }
+
+    /// Report the interrupted locations that are gone, and those that came
+    /// back with other object handles: Finder would copy into wrong folders.
+    private func settleInterrupted(attached: Set<UInt64>) {
+        for (key, old) in interrupted {
+            if let location = locations[key] {
+                interrupted[key] = nil
+                if !hasSameHandles(location, old.folders) {
+                    log.notice("\(key, privacy: .public) has new object handles; adding its location again")
+                    onChange?(.lost(key: key, error: old.error))
+                    onChange?(.opened(location.status))
+                }
+            } else if !attached.contains(old.usbLocation) || ignored[old.usbLocation] != nil
+                        || devices.values.contains(where: { $0.raw.location == old.usbLocation }) {
+                interrupted[key] = nil
+                onChange?(.lost(key: key, error: old.error))
+            }
+        }
+    }
+
+    private func hasSameHandles(_ location: Location, _ folders: [UInt32: KnownFolder]) -> Bool {
+        folders.allSatisfy { id, folder in
+            guard folder.storageID == location.storageID else { return true }
+            return (try? location.existing(id)).map { $0.isFolder && KnownFolder($0) == folder } ?? false
+        }
     }
 
     /// Devices the camera service holds, by USB location.
@@ -431,8 +488,9 @@ final class AgentService: NSObject, MtpAgentXPC {
         throw MtpError(.noDevice, "The device isn't connected.")
     }
 
-    /// Close a device's session after a transport failure; a later request or
-    /// hotplug event reopens it.
+    /// Close a device's session after a transport failure (or a cancelled
+    /// transfer, which ends the session too) and open it again at once if it
+    /// is still plugged in. If that fails, later scans try again.
     private func drop(_ open: OpenDevice, after error: MtpError) {
         guard devices[open.key] === open else { return }
         log.error("dropping \(open.key, privacy: .public): \(error.message, privacy: .public)")
@@ -440,9 +498,18 @@ final class AgentService: NSObject, MtpAgentXPC {
         let released = open.device.close()
         for location in locations(for: open) {
             locations[location.key] = nil
-            onChange?(.lost(key: location.key, error: error.kind))
+            if released {
+                interrupted[location.key] = Interrupted(usbLocation: open.raw.location, error: error.kind,
+                                                        folders: open.folders)
+            } else {
+                onChange?(.lost(key: location.key, error: error.kind))
+            }
         }
-        if !released { onUnsafeClose?() }
+        guard released else {
+            onUnsafeClose?()
+            return
+        }
+        scan(force: true)
     }
 
     private func ping(_ open: OpenDevice, storageChanged: Bool = false) {
@@ -480,7 +547,7 @@ final class AgentService: NSObject, MtpAgentXPC {
     func startEventPolling(interval: TimeInterval = 1) {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(200))
-        timer.setEventHandler { [weak self] in self?.pollDeviceEventsOnQueue() }
+        timer.setEventHandler { [weak self] in self?.pollStep() }
         timer.resume()
         eventTimer = timer
     }
@@ -488,9 +555,14 @@ final class AgentService: NSObject, MtpAgentXPC {
     /// One polling step (tests call this directly). Runs on the device queue.
     func pollDeviceEvents(completion: (() -> Void)? = nil) {
         queue.async {
-            self.pollDeviceEventsOnQueue()
+            self.pollStep()
             completion?()
         }
+    }
+
+    private func pollStep() {
+        pollDeviceEventsOnQueue()
+        if !interrupted.isEmpty { scan() }
     }
 
     private func pollDeviceEventsOnQueue() {
@@ -507,6 +579,7 @@ final class AgentService: NSObject, MtpAgentXPC {
                     open.record(.updated(id))
                 case .objectRemoved(let id):
                     open.names.remove(id)
+                    open.folders[id] = nil
                     open.record(.deleted(id, storageID: open.forget(id)))
                 case .storageChanged:
                     open.names.removeAll()
@@ -821,6 +894,7 @@ final class AgentService: NSObject, MtpAgentXPC {
             try location.checkNameFree(newName, in: entry.parentID, excluding: objectID)
             try location.write { try location.device.rename(id: objectID, to: newName) }
             location.open.names.markUnread(objectID)
+            location.open.folders[objectID] = nil
         }, reply: Self.voidReply(reply))
     }
 
@@ -833,6 +907,7 @@ final class AgentService: NSObject, MtpAgentXPC {
                 try location.device.move(id: objectID, storageID: location.storageID, toParent: newParent)
             }
             location.open.names.markUnread(objectID)
+            location.open.folders[objectID] = nil
         }, reply: Self.voidReply(reply))
     }
 }

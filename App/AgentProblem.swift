@@ -28,9 +28,13 @@ enum AgentProblem: Equatable {
         }
     }
 
-    /// A busy device is still plugged in, so its Finder location (with its
-    /// downloaded copies and pending uploads) must stay.
+    /// A device that is busy or can't be opened is still plugged in, so its
+    /// Finder location (with its downloaded copies and pending uploads) must
+    /// stay.
     var keepsLocations: Bool {
-        if case .busy = self { return true } else { return false }
+        switch self {
+        case .busy, .error: true
+        case .none, .agentUnavailable: false
+        }
     }
 }

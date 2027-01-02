@@ -123,15 +123,14 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertNil(list(on: gps).error)
     }
 
-    func testTransportErrorDropsSessionAndNextCallReopensWithNewSessionID() {
+    func testTransportErrorReopensTheSessionWithANewID() {
         let first = status()?.sessionID
         XCTAssertNotNil(first)
 
         phone.alive = false
         XCTAssertEqual(list().error?.mtpFailure, .disconnected)
-        XCTAssertFalse(phone.isOpen, "a dead transport must close the session")
+        XCTAssertEqual(phone.closeCount, 1, "a dead transport must close the session")
 
-        clock += AgentService.rescanInterval + 0.1
         XCTAssertNil(list().error)
         let second = status()?.sessionID
         XCTAssertNotNil(second)
@@ -557,12 +556,13 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertEqual(list(key: cardKey).entries?.map(\.name), ["Music"])
         XCTAssertEqual(bus.openCount, 1)
 
-        phone.alive = false
+        bus.detach(phone)
         XCTAssertEqual(list(key: cardKey).error?.mtpFailure, .disconnected)
         XCTAssertFalse(phone.isOpen)
         for key in [internalKey, cardKey] {
             XCTAssertTrue(changes.contains(.lost(key: key, error: .disconnected)))
         }
+        bus.attach(phone)
         phone.storages.reverse()
         hotplug()
         XCTAssertEqual(overview().device(cardKey)?.name, sd.name)
@@ -818,7 +818,7 @@ final class AgentServiceTests: XCTestCase {
         phone.alive = false
         phone.pendingEvents = [.linkLost]
         poll()
-        XCTAssertFalse(phone.isOpen)
+        XCTAssertEqual(phone.closeCount, 1)
     }
 
     // MARK: - Objects
@@ -1030,5 +1030,42 @@ final class AgentServiceTests: XCTestCase {
         XCTAssertLessThan(simBus.sim.operations.filter { $0 == PTP.Op.getObjectInfo }.count, 210)
         simBus.sim.event(PTP.Event.objectAdded, simBus.sim.add("b"))
         XCTAssertEqual(send("B")?.mtpFailure, .nameCollision)
+    }
+
+    // MARK: - Interrupted sessions
+
+    private var lost: [String] {
+        changes.compactMap { if case .lost(let key, _) = $0 { return key } else { return nil } }
+    }
+
+    func testFailedTransferKeepsTheLocationWhileAttached() {
+        let folder = phone.add("Music", folder: true)
+        XCTAssertNil(upload("a", to: folder).error)
+        phone.failNext = MtpError(.disconnected, "cancelled")
+        XCTAssertEqual(upload("b", to: folder).error?.mtpFailure, .disconnected)
+        XCTAssertEqual(lost, [])
+        XCTAssertNil(upload("b", to: folder).error)
+    }
+
+    func testLocationIsAddedAgainWhenHandlesChanged() {
+        let folder = phone.add("Music", folder: true)
+        XCTAssertNil(upload("a", to: folder).error)
+        bus.onOpen = { [unowned self] _ in self.phone.renumber() }
+        phone.failNext = MtpError(.disconnected, "link down")
+        _ = upload("b", to: folder)
+        XCTAssertEqual(lost, [phone.key])
+        guard case .opened? = changes.last else { return XCTFail("the location must come back") }
+    }
+
+    func testLocationIsLostOnlyWhenADeviceThatCannotOpenIsUnplugged() {
+        _ = list()
+        bus.failures[phone.info.location] = MtpError(.failed, "no answer")
+        phone.failNext = MtpError(.disconnected, "link down")
+        _ = list()
+        XCTAssertEqual(lost, [])
+        bus.detach(phone)
+        clock += AgentService.rescanInterval
+        poll()
+        XCTAssertEqual(lost, [phone.key])
     }
 }

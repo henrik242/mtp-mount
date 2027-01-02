@@ -239,6 +239,19 @@ final class NativeMtpDeviceTests: XCTestCase {
         try file.close()
     }
 
+    func testUploadCancelledBeforeItStartsKeepsTheSession() throws {
+        let sim = SimulatedMTPDevice()
+        let device = try NativeMtpDevice(transport: sim)
+        let source = try XCTUnwrap(FileHandle(forReadingAtPath: "/dev/zero"))
+        XCTAssertThrowsError(try device.upload(fromFileDescriptor: source.fileDescriptor, storageID: internalID,
+                                               parent: 0, name: "a", size: 10, progress: { _, _ in false })) {
+            XCTAssertEqual(($0 as? MtpError)?.kind, .cancelled)
+        }
+        XCTAssertFalse(sim.operations.contains(PTP.Op.sendObject))
+        XCTAssertTrue(sim.objects.isEmpty)
+        XCTAssertNoThrow(try device.ping())
+    }
+
     func testEmptyFileUpload() throws {
         let file = try FileHandle(forReadingFrom: tempFile())
         let id = try open().upload(fromFileDescriptor: file.fileDescriptor, storageID: internalID,
