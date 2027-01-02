@@ -102,9 +102,15 @@ final class USBTransport: PTPTransport {
     private let ioQueue = DispatchQueue(label: "no.synth.mtpmount.agent.usb-io")
     /// How long one bulk transfer may take (a big folder can make a device
     /// think for a while before answering).
-    private let timeout: TimeInterval = 60
+    private static let timeout: TimeInterval = 60
+    /// The same until the device has answered once. A device that still has
+    /// an old response to send takes no command; the next open drains it.
+    private static let firstTimeout: TimeInterval = 10
+    private var answered = false
     /// How long to wait for leftovers when draining at open.
     private static let drainTimeout: TimeInterval = 0.2
+    /// How long draining may take in all.
+    private static let drainLimit: TimeInterval = 3
     /// Set after the first failed transfer: the pipes may be halted or out of
     /// step with the device, so later I/O fails at once instead of waiting
     /// out another timeout. The owner reopens the device.
@@ -202,15 +208,20 @@ final class USBTransport: PTPTransport {
     /// a new command while its last response is still queued, so a leftover
     /// from a timed-out or killed session would stall every later open.
     private func drainStaleInput() {
-        for _ in 0..<16 {
-            let moved: Int = autoreleasepool {
-                guard let io = try? ioBuffer(maxPacketSize) else { return 0 }
+        // The camera service can leave a list of all files on the phone.
+        let deadline = Date().addingTimeInterval(Self.drainLimit)
+        var total = 0
+        var more = true
+        while more, Date() < deadline {
+            autoreleasepool {
+                guard let io = try? ioBuffer(maxPacketSize * 32) else { more = false; return }
                 let (status, moved) = submit(bulkIn, io, timeout: Self.drainTimeout)
-                return status == IOReturnCode.success ? moved : 0
+                total += moved
+                // An empty packet can come between the data and the response.
+                more = status == IOReturnCode.success || moved > 0
             }
-            guard moved > 0 else { return }
-            log.info("discarded \(moved) stale bytes from the device")
         }
+        if total > 0 { log.notice("discarded \(total) stale bytes from the device\(more ? "; there are more" : "", privacy: .public)") }
     }
 
     deinit { close() }
@@ -262,6 +273,7 @@ final class USBTransport: PTPTransport {
     private func readOnce(capacity: Int) throws -> Data {
         let io = try ioBuffer(capacity)
         let received = try transfer(bulkIn, io)
+        answered = true
         return Data(bytes: io.bytes, count: received)
     }
 
@@ -306,7 +318,7 @@ final class USBTransport: PTPTransport {
     /// failure breaks the transport for good.
     private func transfer(_ pipe: IOUSBHostPipe, _ buffer: NSMutableData?) throws -> Int {
         if let broken { throw broken }
-        let (status, moved) = submit(pipe, buffer, timeout: timeout)
+        let (status, moved) = submit(pipe, buffer, timeout: answered ? Self.timeout : Self.firstTimeout)
         guard status == IOReturnCode.success else {
             let e = MtpError(.disconnected, status == IOReturnCode.timeout
                 ? "The device didn't answer. Unlock it, and on a phone allow access to its data if asked."
