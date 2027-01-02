@@ -223,7 +223,10 @@ final class AgentService: NSObject, MtpAgentXPC {
             }
             let started = open.now()
             let entries = try device.list(storageID: storageID, parent: parent)
-            for entry in entries { open.remember(entry.id, on: storageID) }
+            for entry in entries {
+                open.remember(entry.id, on: storageID)
+                if entry.isFolder { open.folders[entry.id] = .init(entry) }
+            }
             open.names.set(entries, in: .init(storageID: storageID, parent: parent),
                            started: started, finished: open.now())
             return entries
@@ -334,7 +337,9 @@ final class AgentService: NSObject, MtpAgentXPC {
             names.insert(name.lowercased())
             let location = Location(open: open, storageID: storage.id, key: key, name: name)
             locations[key] = location
-            onChange?(.opened(location.status))
+            // `settleInterrupted` reports the others: uploads must not go on
+            // before the handles are checked.
+            if interrupted[key] == nil { onChange?(.opened(location.status)) }
         }
     }
 
@@ -437,8 +442,8 @@ final class AgentService: NSObject, MtpAgentXPC {
                 if !hasSameHandles(location, old.folders) {
                     log.notice("\(key, privacy: .public) has new object handles; adding its location again")
                     onChange?(.lost(key: key, error: old.error))
-                    onChange?(.opened(location.status))
                 }
+                onChange?(.opened(location.status))
             } else if !attached.contains(old.usbLocation) || ignored[old.usbLocation] != nil
                         || devices.values.contains(where: { $0.raw.location == old.usbLocation }) {
                 interrupted[key] = nil
@@ -623,6 +628,7 @@ final class AgentService: NSObject, MtpAgentXPC {
         for id in order {
             if case .updated = latest[id], let entry = try open.device.metadata(id: id) {
                 open.names.update(entry)
+                if entry.isFolder { open.folders[id] = .init(entry) }
                 guard entry.storageID == location.storageID else { continue }
                 open.remember(id, on: entry.storageID)
                 result.updated.append(entry)
@@ -897,7 +903,9 @@ final class AgentService: NSObject, MtpAgentXPC {
             try location.checkNameFree(newName, in: entry.parentID, excluding: objectID)
             try location.write { try location.device.rename(id: objectID, to: newName) }
             location.open.names.markUnread(objectID)
-            location.open.folders[objectID] = nil
+            if entry.isFolder {
+                location.open.folders[objectID] = .init(storageID: location.storageID, parent: entry.parentID, name: newName)
+            }
         }, reply: Self.voidReply(reply))
     }
 
@@ -910,7 +918,9 @@ final class AgentService: NSObject, MtpAgentXPC {
                 try location.device.move(id: objectID, storageID: location.storageID, toParent: newParent)
             }
             location.open.names.markUnread(objectID)
-            location.open.folders[objectID] = nil
+            if entry.isFolder {
+                location.open.folders[objectID] = .init(storageID: location.storageID, parent: newParent, name: entry.name)
+            }
         }, reply: Self.voidReply(reply))
     }
 }

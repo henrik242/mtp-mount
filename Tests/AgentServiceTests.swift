@@ -1057,6 +1057,41 @@ final class AgentServiceTests: XCTestCase {
         guard case .opened? = changes.last else { return XCTFail("the location must come back") }
     }
 
+    /// Break the session, and let the phone come back with other handles.
+    private func reconnectRenumbered() {
+        bus.onOpen = { [unowned self] _ in self.phone.renumber() }
+        phone.failNext = MtpError(.disconnected, "link down")
+        changes = []
+        _ = list()
+        _ = list()
+    }
+
+    func testFoldersOnlySeenInAListingAreChecked() {
+        phone.add("Music", folder: true)
+        _ = list()
+        reconnectRenumbered()
+        XCTAssertEqual(lost, [phone.key])
+    }
+
+    func testLocationIsNotReportedOpenBeforeItsHandlesAreChecked() {
+        phone.add("Music", folder: true)
+        _ = list()
+        reconnectRenumbered()
+        XCTAssertEqual(changes, [.lost(key: phone.key, error: .disconnected), .opened(status()!)])
+    }
+
+    func testRenamedFolderIsStillKnown() {
+        let folder = phone.add("Music", folder: true)
+        _ = list()
+        XCTAssertNil(call { service.rename(device: phone.key, objectID: folder, to: "Songs", reply: $0) } as NSError?)
+        phone.failNext = MtpError(.disconnected, "link down")
+        _ = list()
+        _ = list()
+        XCTAssertEqual(lost, [], "the same folder under its new name")
+        reconnectRenumbered()
+        XCTAssertEqual(lost, [phone.key])
+    }
+
     func testLocationIsLostOnlyWhenADeviceThatCannotOpenIsUnplugged() {
         _ = list()
         bus.failures[phone.info.location] = MtpError(.failed, "no answer")
