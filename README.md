@@ -48,7 +48,8 @@ within a few seconds.
   Open either location in Finder or choose **Show in Finder** beside it in
   MtpMount. Both stay connected, so you can copy files between them.
 - You can connect several devices at once. Unplugging a device removes its
-  locations until you reconnect it.
+  locations until you reconnect it. MtpMount keeps files that were not sent yet
+  in a folder on your Mac, and shows you where.
 - Cameras are left to Photos and Image Capture: a device whose storage is all
   camera file system (DCF) is released right away.
 - No in-place edits (MTP has no partial writes): copy the file to your Mac,
@@ -97,7 +98,8 @@ If you installed with Homebrew, run `brew uninstall --zap --cask mtp-mount`.
 Otherwise open MtpMount and choose **Settings → Uninstall…**. Either
 way MtpMount removes its helper, Finder locations, extension data and
 settings, and unregisters itself so it no longer shows under Login Items &
-Extensions. **Uninstall…** also moves the app to the Trash.
+Extensions. **Uninstall…** also moves the app to the Trash. If some files were
+not on a device yet, MtpMount shows the folder that has them.
 
 ## Architecture
 

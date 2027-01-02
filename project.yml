@@ -73,6 +73,7 @@ targets:
           - "*.plist"
       - path: Shared/MtpXPC.swift
       - path: Shared/Ids.swift
+      - path: Shared/KeptUploads.swift
     settings:
       base:
         PRODUCT_NAME: mtpmount-agent
@@ -102,6 +103,7 @@ targets:
       - App/Once.swift
       - Shared/MtpXPC.swift
       - Shared/Ids.swift
+      - Shared/KeptUploads.swift
       - Agent/FolderNames.swift
       - Agent/MtpDevice.swift
       - Agent/AgentService.swift

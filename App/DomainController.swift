@@ -54,6 +54,10 @@ final class DomainController: ObservableObject {
         UserDefaults.standard.bool(forKey: enabledOnceKey)
     private static let enabledOnceKey = "extensionEnabledOnce"
 
+    /// Folders with files that were not on the device yet when their location
+    /// was removed.
+    @Published private(set) var keptUploads: [URL] = []
+
     /// Last result of a troubleshooting action.
     @Published var message: String?
     /// The agent is stopping the camera service for a busy device.
@@ -63,9 +67,11 @@ final class DomainController: ObservableObject {
     /// A location macOS refused to add to Finder, while it stays refused.
     @Published private(set) var finderFailure: FinderFailure?
 
-    /// Something the menu bar icon should badge: setup needed or a device error.
+    /// Something the menu bar icon should badge: setup needed, a
+    /// device error, or files that were not sent.
     var needsAttention: Bool {
-        problem != .none || finderFailure != nil || rows.contains(where: \.needsEnabling) || !isInApplicationsFolder
+        problem != .none || finderFailure != nil || !keptUploads.isEmpty || rows.contains(where: \.needsEnabling)
+            || !isInApplicationsFolder
     }
 
     /// When adding each location last failed. Adds are retried after
@@ -263,7 +269,11 @@ final class DomainController: ObservableObject {
     func refresh() async {
         if refreshing { return }
         refreshing = true
-        defer { refreshing = false }
+        defer {
+            refreshing = false
+            let kept = KeptUploads.shared.folders
+            if kept != keptUploads { keptUploads = kept }
+        }
         let overview = await statusClient.overview()
         if case .failure(let error) = overview, error is AgentStatusClient.NoAnswer {
             // Busy, not gone: keep what we have, and try again next time.
@@ -382,7 +392,7 @@ final class DomainController: ObservableObject {
             for domain in domains where FP.locationKey(of: domain) != nil && !attachedKeys.contains(domain.identifier.rawValue) {
                 log.notice("removing location for detached device \(domain.identifier.rawValue, privacy: .public)")
                 do {
-                    try await NSFileProviderManager.remove(domain)
+                    try await FP.removeKeepingUploads(domain)
                 } catch {
                     log.error("removing \(domain.identifier.rawValue, privacy: .public) failed: \(error.logDescription, privacy: .public)")
                 }
@@ -436,6 +446,10 @@ final class DomainController: ObservableObject {
 
     func requestWindow() { windowRequests += 1 }
 
+    func dismissKeptUploads(_ folder: URL) {
+        KeptUploads.shared.forget(folder)
+        keptUploads = KeptUploads.shared.folders
+    }
 
     /// After a background launch: true if the user still has to enable the
     /// extension for an attached device, so the app should stay and guide them.
@@ -448,19 +462,36 @@ final class DomainController: ObservableObject {
         return rows.contains(where: \.needsEnabling)
     }
 
+    /// Remove every location, but keep the files that aren't on a device yet.
+    /// Returns the names of those macOS refused to remove that way.
+    private func removeLocations() async -> [String] {
+        var failed: [String] = []
+        do {
+            for domain in try await NSFileProviderManager.domains() {
+                do {
+                    try await FP.removeKeepingUploads(domain)
+                } catch {
+                    log.error("removing \(domain.identifier.rawValue, privacy: .public) failed: \(error.logDescription, privacy: .public)")
+                    failed.append(domain.displayName)
+                }
+            }
+        } catch {
+            log.error("listing Finder locations failed: \(error.logDescription, privacy: .public)")
+            failed.append("the Finder locations")
+        }
+        return failed
+    }
+
     /// Settings: purge every domain of this provider, reinstall the
     /// helper and re-add domains for the attached devices.
     func reset() async {
-        do {
-            try await NSFileProviderManager.removeAllDomains()
-        } catch {
-            log.error("removeAllDomains failed: \(error.logDescription, privacy: .public)")
-        }
+        let failed = await removeLocations()
         lastSessions = [:]
         addFailures = [:]
         await registerAgent(force: true)
         await refresh()
-        message = "Reset done."
+        message = failed.isEmpty ? "Reset done."
+            : "Couldn't reset \(failed.joined(separator: ", ")) without losing files that aren't on the device yet."
     }
 
     /// Stop the macOS camera service that holds a device, so the agent can
@@ -506,11 +537,18 @@ final class DomainController: ObservableObject {
     /// keeps it listed under Login Items & Extensions. The caller must quit
     /// right after, or the app writes its preferences back.
     func removeEverythingButTheApp() async {
-        do {
-            try await NSFileProviderManager.removeAllDomains()
-        } catch {
-            log.error("removeAllDomains failed: \(error.logDescription, privacy: .public)")
+        // Without the app nothing can send the files, so a location that
+        // can't be removed with its files kept goes anyway.
+        if await !removeLocations().isEmpty {
+            do {
+                try await NSFileProviderManager.removeAllDomains()
+            } catch {
+                log.error("removeAllDomains failed: \(error.logDescription, privacy: .public)")
+            }
         }
+        // The list goes with the preferences, so show the folders now.
+        let kept = KeptUploads.shared.folders
+        if !kept.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(kept) }
         await unregisterAgent()
         rows = []
 

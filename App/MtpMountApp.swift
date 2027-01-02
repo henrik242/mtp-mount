@@ -7,7 +7,8 @@ private let repoURL = URL(string: "https://github.com/henrik242/mtp-mount")!
 /// Owns the controller and the launch lifecycle. The helper relaunches the app
 /// with `--sync-domains` just to register a Finder location and quit; that must
 /// show no UI at all (no menu bar icon, no Dock, no window), unless the user
-/// has yet to enable the extension, in which case the app stays to guide them.
+/// has yet to enable the extension or there are files that were not sent, in
+/// which case the app stays to tell them.
 /// `--uninstall` (run by Homebrew) is headless too.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
@@ -30,9 +31,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
             }
             await controller.register()
             if headless {
-                if await controller.needsFirstEnable() {
+                let hasKeptUploads = !controller.keptUploads.isEmpty
+                let needsFirstEnable = await controller.needsFirstEnable()
+                if hasKeptUploads || needsFirstEnable {
                     NSApp.setActivationPolicy(.accessory)
                     headless = false
+                    if hasKeptUploads { controller.requestWindow() }
                 } else {
                     NSApp.terminate(nil)
                 }
@@ -310,6 +314,15 @@ private struct WarningsView: View {
         }
         ProblemNotice(compact: compact)
         FinderFailureNotice(compact: compact)
+        ForEach(controller.keptUploads, id: \.self) { folder in
+            Notice(symbol: "tray.full.fill", tint: .orange, title: "Some files weren't copied to the device",
+                   detail: "Their location in Finder was removed before they were sent. They are in “\(folder.lastPathComponent)” on your Mac.") {
+                HStack {
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+                    Button("Dismiss") { controller.dismissKeptUploads(folder) }
+                }
+            }
+        }
         if !controller.ignoredDevices.isEmpty {
             if compact {
                 Label("Left to Image Capture: " + controller.ignoredDevices.joined(separator: ", "),
@@ -454,7 +467,7 @@ private struct SettingsView: View {
             Section("Finder") {
                 Button("Refresh Finder") { Task { await controller.signalAll() } }
                 Button("Reset Locations…") { confirmReset = true }
-                    .help("Removes and re-adds the Finder locations. Downloaded copies are discarded.")
+                    .help("Removes and re-adds the Finder locations. Downloaded copies are discarded. Files that aren't on the device yet are kept.")
             }
             Section {
                 Button("Uninstall…", role: .destructive) { confirmUninstall = true }
@@ -466,12 +479,12 @@ private struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: 420)
-        .confirmationDialog("Reset the Finder locations? Downloaded copies are discarded.",
+        .confirmationDialog("Reset the Finder locations? Downloaded copies are discarded. Files that aren't on the device yet are kept in a folder on your Mac.",
                             isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Reset", role: .destructive) { Task { await controller.reset() } }
             Button("Cancel", role: .cancel) { }
         }
-        .confirmationDialog("Uninstall MtpMount? This removes its helper, Finder locations and settings, and moves the app to the Trash.",
+        .confirmationDialog("Uninstall MtpMount? This removes its helper, Finder locations and settings, and moves the app to the Trash. Files that aren't on the device yet are kept if macOS allows it, and shown in Finder.",
                             isPresented: $confirmUninstall, titleVisibility: .visible) {
             Button("Uninstall", role: .destructive) { Task { await controller.uninstall() } }
             Button("Cancel", role: .cancel) { }

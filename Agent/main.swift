@@ -60,8 +60,10 @@ enum Domains {
     /// that matters for removal, so the domain can be rebuilt from the key.
     private static func removeDomain(_ key: String) async {
         do {
-            try await NSFileProviderManager.remove(FP.domain(forDevice: key, name: key))
-            log.notice("removed domain \(key, privacy: .public)")
+            let kept = try await FP.removeKeepingUploads(FP.domain(forDevice: key, name: key))
+            log.notice("removed domain \(key, privacy: .public)\(kept == nil ? "" : "; kept files that were not on the device yet", privacy: .public)")
+            // The app tells the user where they are.
+            if kept != nil { launchAppToSyncDomains() }
         } catch {
             log.notice("removing domain \(key, privacy: .public) from the helper failed (\(error.logDescription, privacy: .public)); asking the app")
             launchAppToSyncDomains()
