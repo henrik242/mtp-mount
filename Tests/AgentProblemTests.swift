@@ -23,6 +23,13 @@ final class AgentProblemTests: XCTestCase {
         XCTAssertTrue(AgentProblem(overview(.failed, "x")).keepsLocations, "so is one that can't be opened")
         XCTAssertFalse(AgentProblem.agentUnavailable.keepsLocations)
     }
+
+    func testLockedDeviceIsNotInUseByAnotherApp() {
+        var locked = overview(.deviceBusy, "no storage")
+        locked.needsUnlock = true
+        XCTAssertEqual(AgentProblem(locked), .needsUnlock)
+        XCTAssertTrue(AgentProblem(locked).keepsLocations)
+    }
 }
 
 final class AppLogTests: XCTestCase {

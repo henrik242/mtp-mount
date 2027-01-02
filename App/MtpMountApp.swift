@@ -3,6 +3,9 @@ import AppKit
 import SwiftUI
 
 private let repoURL = URL(string: "https://github.com/henrik242/mtp-mount")!
+private let helpURL = URL(string: "https://github.com/henrik242/mtp-mount#troubleshooting")!
+private let connectHint = "Connect a device with a USB data cable and unlock it. "
+    + "On a phone, choose “File transfer” in the USB notification."
 
 /// Owns the controller and the launch lifecycle. The helper relaunches the app
 /// with `--sync-domains` just to register a Finder location and quit; that must
@@ -93,7 +96,8 @@ struct MtpMountApp: App {
         }
         .windowResizability(.contentSize)
         .defaultSize(width: 480, height: 400)
-        .commands { AppCommands(controller: appDelegate.controller) }
+        .keyboardShortcut("0", modifiers: .command)
+        .commands { AppCommands() }
 
         Settings {
             SettingsView().environmentObject(appDelegate.controller)
@@ -184,9 +188,15 @@ private struct MenuContent: View {
             WarningsView(compact: true)
 
             if controller.rows.isEmpty {
-                Label(controller.checked ? "No device connected" : "Checking for devices…",
-                      systemImage: controller.checked ? "cable.connector" : "ellipsis.circle")
+                if !controller.checked {
+                    Label("Checking for devices…", systemImage: "ellipsis.circle").foregroundStyle(.secondary)
+                } else if controller.problem == .none {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("No device connected", systemImage: "cable.connector")
+                        Text(connectHint).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    }
                     .foregroundStyle(.secondary)
+                }
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(controller.rows) { DeviceRowView(row: $0, compact: true) }
@@ -197,7 +207,7 @@ private struct MenuContent: View {
 
             // Rows reach closer to the edge than the content, as in a menu.
             VStack(alignment: .leading, spacing: 0) {
-                Button("Open Window") { openWindow(id: "status"); activate() }
+                Button("Open MtpMount") { openWindow(id: "status"); activate() }
                 Button("Settings…") { openSettings(); activate() }
                 Divider().padding(.vertical, 5).padding(.horizontal, 8)
                 Button("About MtpMount") { showAboutPanel() }
@@ -256,7 +266,7 @@ private struct StatusWindow: View {
                     ContentUnavailableView {
                         Label("No Device Connected", systemImage: "cable.connector")
                     } description: {
-                        Text("Connect an MTP device (phone, camera, GPS, music player…) with a USB data cable and unlock it. On a phone, choose “File transfer” in the USB notification."
+                        Text(connectHint
                              + (controller.extensionEnabledOnce ? "" : "\n\nMtpMount will then ask you to allow it in Finder, once."))
                     }
                 }
@@ -268,9 +278,6 @@ private struct StatusWindow: View {
                 .listStyle(.inset)
             }
 
-            if let message = controller.message {
-                Text(message).font(.footnote).foregroundStyle(.secondary)
-            }
             Spacer(minLength: 0)
         }
         .padding(20)
@@ -329,7 +336,9 @@ private struct WarningsView: View {
         FinderFailureNotice(compact: compact)
         ForEach(controller.keptUploads, id: \.self) { folder in
             Notice(symbol: "tray.full.fill", tint: .orange, title: "Some files weren't copied to the device",
-                   detail: "Their location in Finder was removed before they were sent. They are in “\(folder.lastPathComponent)” on your Mac, maybe with files that were sent.") {
+                   detail: compact
+                       ? "They are in a folder on your Mac."
+                       : "The device was disconnected, or its location was reset, before they were sent. They are in “\(folder.lastPathComponent)” on your Mac, maybe with files that were sent.") {
                 HStack {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
                     Button("Dismiss") { controller.dismissKeptUploads(folder) }
@@ -358,6 +367,9 @@ private struct ProblemNotice: View {
         switch controller.problem {
         case .none:
             EmptyView()
+        case .needsUnlock:
+            Notice(symbol: "lock.fill", tint: .orange, title: "Unlock the device",
+                   detail: "On a phone, also choose “File transfer” in the USB notification.")
         case .busy(_, let owner) where owner?.isCameraService == true:
             // Not the agent's message: that one is written for Finder.
             Notice(symbol: "hand.raised.fill", tint: .orange, title: "The macOS camera service is using a device",
@@ -383,7 +395,14 @@ private struct ProblemNotice: View {
                        : message)
         case .agentUnavailable:
             Notice(symbol: "exclamationmark.octagon.fill", tint: .red, title: "The MtpMount helper isn't running",
-                   detail: "Open Settings (⌘,) and choose “Reinstall Helper”.")
+                   detail: "MtpMount needs it to talk to devices.") {
+                Button("Reinstall Helper") { Task { await controller.reinstallHelper() } }
+                    .buttonStyle(.borderedProminent)
+                if let message = controller.message {
+                    Text(message).font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
         case .error(let message):
             Notice(symbol: "exclamationmark.triangle.fill", tint: .red, title: "Couldn't open a device", detail: message)
         }
@@ -434,11 +453,7 @@ private struct DeviceRowView: View {
                 Text(row.name).fontWeight(.medium)
                     .fixedSize(horizontal: false, vertical: true)
                 if let upload, row.connected {
-                    Text(upload.text)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    ProgressView(value: upload.fraction).accessibilityHidden(true)
+                    UploadProgress(status: upload)
                 } else if !compact || row.state == .finderRefused {
                     Text(status)
                         .font(.callout)
@@ -480,44 +495,68 @@ private struct SettingsView: View {
     @AppStorage(UploadPanel.enabledKey) private var showUploadWindow = true
     @State private var confirmReset = false
     @State private var confirmUninstall = false
+    @State private var working = false
 
     var body: some View {
         Form {
-            Section("Helper") {
-                LabeledContent("Status") {
-                    Label(controller.agentLoaded ? "Installed" : "Not installed",
-                          systemImage: controller.agentLoaded ? "checkmark.circle" : "xmark.circle")
-                        .foregroundStyle(controller.agentLoaded ? Color.green : Color.secondary)
-                }
-                Button("Reinstall Helper") { Task { await controller.registerAgent(force: true) } }
-                Button("Show Log…") { openWindow(id: "log") }
-                    .help("What the app, the helper and the Finder extension logged recently.")
-            }
-            Section("Finder") {
+            Section {
                 Toggle("Show a window while files are copied to a device", isOn: $showUploadWindow)
-                Button("Refresh Finder") { Task { await controller.signalAll() } }
-                Button("Reset Locations…") { confirmReset = true }
-                    .help("Removes and re-adds the Finder locations. Downloaded copies are discarded. Files that aren't on the device yet are kept.")
+            }
+            Section("Troubleshooting") {
+                action("Finder shows old contents", "Refresh Finder") { await controller.signalAll() }
+                LabeledContent("MtpMount isn't allowed in Finder") {
+                    Button("Open System Settings") { controller.openExtensionSettings() }
+                }
+                LabeledContent {
+                    Button("Reset Locations…") { confirmReset = true }
+                } label: {
+                    Text("A device doesn't show in Finder")
+                    Text("Removes its location and adds it again.")
+                }
+                action(controller.agentLoaded ? "The helper is installed" : "The helper isn't installed",
+                       "Reinstall Helper") { await controller.reinstallHelper() }
+                LabeledContent("Something else is wrong") {
+                    Button("Show Log") { openWindow(id: "log") }
+                }
+                if working {
+                    ProgressView().controlSize(.small)
+                } else if let message = controller.message {
+                    Text(message).font(.callout).foregroundStyle(.secondary)
+                }
             }
             Section {
-                Button("Uninstall…", role: .destructive) { confirmUninstall = true }
-                    .help("Removes the helper, the Finder locations and all settings, and moves MtpMount to the Trash.")
-            }
-            if let message = controller.message {
-                Section { Text(message).font(.footnote).foregroundStyle(.secondary) }
+                LabeledContent {
+                    Button("Uninstall…", role: .destructive) { confirmUninstall = true }
+                } label: {
+                    Text("Remove MtpMount")
+                    Text("Removes the helper, the Finder locations and all settings.")
+                }
             }
         }
         .formStyle(.grouped)
-        .frame(width: 420)
-        .confirmationDialog("Reset the Finder locations? Downloaded copies are discarded. Files that aren't on the device yet are kept in a folder on your Mac.",
-                            isPresented: $confirmReset, titleVisibility: .visible) {
-            Button("Reset", role: .destructive) { Task { await controller.reset() } }
-            Button("Cancel", role: .cancel) { }
+        .disabled(working)
+        .frame(width: 480)
+        .confirmationDialog("Reset the Finder locations?", isPresented: $confirmReset) {
+            Button("Reset Locations", role: .destructive) { run { await controller.reset() } }
+        } message: {
+            Text("Downloaded copies are discarded. Files that aren't on the device yet are kept in a folder on your Mac.")
         }
-        .confirmationDialog("Uninstall MtpMount? This removes its helper, Finder locations and settings, and moves the app to the Trash. Files that aren't on the device yet are kept if macOS allows it, and shown in Finder.",
-                            isPresented: $confirmUninstall, titleVisibility: .visible) {
-            Button("Uninstall", role: .destructive) { Task { await controller.uninstall() } }
-            Button("Cancel", role: .cancel) { }
+        .confirmationDialog("Uninstall MtpMount?", isPresented: $confirmUninstall) {
+            Button("Uninstall", role: .destructive) { run { await controller.uninstall() } }
+        } message: {
+            Text("This removes its helper, Finder locations and settings, and moves the app to the Trash. Files that aren't on the device yet are kept if macOS allows it, and shown in Finder.")
+        }
+    }
+
+    private func action(_ label: String, _ button: String, _ work: @escaping () async -> Void) -> some View {
+        LabeledContent(label) { Button(button) { run(work) } }
+    }
+
+    private func run(_ work: @escaping () async -> Void) {
+        working = true
+        Task {
+            await work()
+            working = false
         }
     }
 }
@@ -576,25 +615,16 @@ private struct LogView: View {
 
 // MARK: - Menus
 
+/// The windows are in the Window menu by themselves.
 private struct AppCommands: Commands {
-    @ObservedObject var controller: DomainController
-    @Environment(\.openWindow) private var openWindow
-
     var body: some Commands {
         CommandGroup(replacing: .appInfo) {
             Button("About MtpMount") { showAboutPanel() }
         }
         CommandGroup(replacing: .newItem) { }   // no documents: drop New/Open
         CommandGroup(replacing: .help) {
+            Link("MtpMount Help", destination: helpURL)
             Link("MtpMount on GitHub", destination: repoURL)
-        }
-        CommandMenu("Device") {
-            Button("Status Window") { openWindow(id: "status") }
-                .keyboardShortcut("0", modifiers: .command)
-            Divider()
-            Button("Refresh Finder") { Task { await controller.signalAll() } }
-                .keyboardShortcut("r", modifiers: .command)
-            Button("Open Finder Extension Settings…") { controller.openExtensionSettings() }
         }
     }
 }

@@ -5,6 +5,8 @@ import Foundation
 enum AgentProblem: Equatable {
     case none
     case agentUnavailable
+    /// Locked, or a phone that isn't in file transfer mode.
+    case needsUnlock
     /// `owner` is the process that holds the device, when known.
     case busy(message: String, owner: UsbOwner?)
     case error(message: String)
@@ -12,6 +14,7 @@ enum AgentProblem: Equatable {
     init(_ overview: AgentOverview) {
         switch overview.problem {
         case nil: self = .none
+        case .deviceBusy? where overview.needsUnlock == true: self = .needsUnlock
         case .deviceBusy?: self = .busy(message: overview.message ?? "", owner: overview.owner)
         default: self = .error(message: overview.message ?? "Unknown error")
         }
@@ -22,6 +25,7 @@ enum AgentProblem: Equatable {
         switch self {
         case .none: "ok"
         case .agentUnavailable: "helper unavailable"
+        case .needsUnlock: "device locked or not in file transfer mode"
         case .busy(let message, let owner):
             "device busy" + (owner.map { " (held by \($0.name) pid \($0.pid))" } ?? "") + ": \(message)"
         case .error(let message): "device error: \(message)"
@@ -33,7 +37,7 @@ enum AgentProblem: Equatable {
     /// stay.
     var keepsLocations: Bool {
         switch self {
-        case .busy, .error: true
+        case .needsUnlock, .busy, .error: true
         case .none, .agentUnavailable: false
         }
     }

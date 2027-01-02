@@ -70,7 +70,7 @@ final class UploadPanel {
     private static func makePanel(_ view: UploadPanelView) -> NSPanel {
         let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .nonactivatingPanel],
                             backing: .buffered, defer: true)
-        panel.title = "MtpMount"
+        panel.title = "Copying to the Device"
         panel.contentViewController = NSHostingController(rootView: view)
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
@@ -86,6 +86,19 @@ final class UploadPanel {
     }
 }
 
+/// The bar and the count, the same everywhere.
+struct UploadProgress: View {
+    let status: UploadStatus
+
+    var body: some View {
+        ProgressView(value: status.fraction).accessibilityHidden(true)
+        Text(status.text)
+            .font(.callout).monospacedDigit()
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct UploadPanelView: View {
     let items: [UploadPanel.Item]
     let hide: () -> Void
@@ -95,11 +108,7 @@ struct UploadPanelView: View {
             ForEach(items) { item in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.name).fontWeight(.medium)
-                    ProgressView(value: item.status.fraction).accessibilityHidden(true)
-                    Text(item.status.text)
-                        .font(.callout).monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    UploadProgress(status: item.status)
                 }
                 .accessibilityElement(children: .combine)
             }

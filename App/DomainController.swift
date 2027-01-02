@@ -78,6 +78,7 @@ final class DomainController: ObservableObject {
         switch problem {
         case .none: break
         case .agentUnavailable: return "the helper isn't running"
+        case .needsUnlock: return "unlock the device"
         case .busy: return "a device is in use"
         case .error: return "a device couldn't be opened"
         }
@@ -198,6 +199,15 @@ final class DomainController: ObservableObject {
             try? await Task.sleep(for: .milliseconds(100))
         }
         log.notice("the old helper job is still loaded after 5 s; bootstrapping anyway")
+    }
+
+    func reinstallHelper() async {
+        message = nil
+        await registerAgent(force: true)
+        await refresh()
+        if message == nil {
+            message = agentLoaded ? "The helper is reinstalled." : "Couldn't start the helper. The log can tell why."
+        }
     }
 
     func unregisterAgent() async {
@@ -513,7 +523,7 @@ final class DomainController: ObservableObject {
         uploads = [:]
         await registerAgent(force: true)
         await refresh()
-        message = failed.isEmpty ? "Reset done."
+        message = failed.isEmpty ? "The locations are reset."
             : "Couldn't reset \(failed.joined(separator: ", ")) without losing files that aren't on the device yet."
     }
 
@@ -536,6 +546,7 @@ final class DomainController: ObservableObject {
         for row in rows {
             try? await FP.manager(forDevice: row.key)?.signalEnumerator(for: .workingSet)
         }
+        message = "Finder is refreshing."
     }
 
     /// Uninstall: remove everything outside the bundle, move the app to the
@@ -549,8 +560,14 @@ final class DomainController: ObservableObject {
             await Self.unregisterFromSystem(trashed)
         } catch {
             log.error("moving the app to the Trash failed: \(error.logDescription, privacy: .public)")
-            message = "Removed everything except the app itself. Move MtpMount to the Trash to finish."
-            return
+            // All windows are closed, and the helper is gone.
+            let alert = NSAlert()
+            alert.messageText = "Move MtpMount to the Trash to finish"
+            alert.informativeText = "Everything else is removed. macOS didn't let MtpMount move itself."
+            alert.addButton(withTitle: "Show in Finder")
+            NSApp.activate()
+            alert.runModal()
+            NSWorkspace.shared.activateFileViewerSelecting([app])
         }
         exit(0)
     }

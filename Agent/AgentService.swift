@@ -734,6 +734,7 @@ final class AgentService: NSObject, MtpAgentXPC {
                 problem: problem?.kind,
                 message: problem?.message,
                 owner: problem?.owner,
+                needsUnlock: problem == .noStorage,
                 ignoredDevices: self.ignored.values.sorted(),
                 agentVersion: MtpAgentConfig.bundleVersion)
             reply(try? Self.encode(overview))

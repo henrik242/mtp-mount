@@ -81,6 +81,9 @@ struct AgentOverview: Codable, Equatable {
     var message: String?
     /// The process holding a busy device, when the registry names it.
     var owner: UsbOwner?
+    /// The device reports no storage: it is locked or not in file transfer
+    /// mode. Optional, so that a helper of another version can leave it out.
+    var needsUnlock: Bool?
     /// Names of attached cameras that were left alone (see `.notFileDevice`).
     var ignoredDevices: [String] = []
     /// The running helper's own version, so the app can spot a stale helper.

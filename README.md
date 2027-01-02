@@ -68,6 +68,8 @@ within a few seconds.
   and any maker's sync app. If Image Capture or Photos opens when you plug the
   device in, open Image Capture, select the device and set "Connecting this
   device opens" to **No application**. Then reconnect.
+- **"Unlock the device"**: unlock it, and on a phone choose **File transfer** in
+  the USB notification.
 - **"The macOS camera service is using a device"**: the macOS camera service
   (`ptpcamerad`) can claim a phone before MtpMount does. Click **Release
   Device** in MtpMount. This stops the service and opens the device. It also
@@ -84,7 +86,7 @@ within a few seconds.
   try another port or cable.
 - **The device doesn't appear in Finder**: check MtpMount is allowed in Finder
   (Install step 3),
-  open MtpMount with the device attached, then try **Settings → Reset**.
+  open MtpMount with the device attached, then try **Settings → Reset Locations**.
 - **"Couldn't show the device in Finder"**: MtpMount opened the device, but
   macOS refused to add its location. Check that MtpMount is in Applications
   and allowed under System Settings > General > Login Items & Extensions,
@@ -93,7 +95,7 @@ within a few seconds.
   repository. It writes a text file to your Desktop with versions, the
   helper's state, USB owners and recent log lines. Check it, then attach it
   to the issue.
-- **"The MtpMount helper isn't running"**: **Settings → Reinstall helper**.
+- **"The MtpMount helper isn't running"**: click **Reinstall Helper**.
 - **Finder shows stale contents**: **Settings → Refresh Finder**.
 - **A folder shows as an app and won't open**: macOS treats a folder whose
   name ends in `.app` as an application (common in `Android/data`), and hides
