@@ -141,14 +141,17 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
         let created: (Result<UInt32, Error>) -> Void = { result in
             switch result {
             case .failure(let error):
+                // The name may be taken by something the listing doesn't have.
+                self.siblings.invalidate(parent)
                 fail(error)
             case .success(let newID):
-                self.siblings.invalidate(parent)
                 self.agent.item(objectID: newID) { read in
                     switch read {
                     case .success(let entry):
+                        self.siblings.add(entry, to: parent)
                         completionHandler(FileProviderItem(entry: entry), [], false, nil)
                     case .failure(let error):
+                        self.siblings.invalidate(parent)
                         extLog.error("created \(newID) but re-reading it failed: \(error.logDescription, privacy: .public)")
                         fail(error)
                     }
@@ -174,17 +177,25 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
             create()
             return progress
         }
-        siblings.list(parent: parent) { result in
+        siblings.find(name, isFolder: isFolder, in: parent) { result in
             switch result {
             case .failure(let error):
                 fail(error)
-            case .success(let siblings):
-                if let match = siblings.first(where: {
-                    $0.isFolder == isFolder && $0.name.caseInsensitiveCompare(name) == .orderedSame
-                }) {
-                    completionHandler(FileProviderItem(entry: match), [], false, nil)
-                } else {
-                    create()
+            case .success(nil):
+                create()
+            case .success(let match?):
+                // The listing can be old. Adopting an object that is gone would
+                // lose the file, so read it again.
+                self.agent.item(objectID: match.id) { read in
+                    switch read {
+                    case .success(let entry) where SiblingCache.matches(entry, name, isFolder: isFolder):
+                        completionHandler(FileProviderItem(entry: entry), [], false, nil)
+                    case .failure(let error) where (error as? NSFileProviderError)?.code != .noSuchItem:
+                        fail(error)
+                    default:
+                        self.siblings.invalidate(parent)
+                        create()
+                    }
                 }
             }
         }
