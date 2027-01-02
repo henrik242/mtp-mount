@@ -408,6 +408,7 @@ private struct DeviceRowView: View {
     @EnvironmentObject var controller: DomainController
     let row: DeviceRow
     var compact: Bool = false
+    @State private var upload: UploadStatus?
 
     var body: some View {
         HStack(spacing: 10) {
@@ -419,7 +420,13 @@ private struct DeviceRowView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.name).fontWeight(.medium)
                     .fixedSize(horizontal: false, vertical: true)
-                if !compact || row.state == .finderRefused {
+                if let upload, row.connected {
+                    Text(upload.text)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ProgressView(value: upload.fraction).accessibilityHidden(true)
+                } else if !compact || row.state == .finderRefused {
                     Text(status)
                         .font(.callout)
                         .foregroundStyle(row.state == .finderRefused ? Color.red : Color.secondary)
@@ -431,6 +438,14 @@ private struct DeviceRowView: View {
                 .controlSize(compact ? .small : .regular)
                 .disabled(!row.connected)
                 .accessibilityLabel("Show \(row.name) in Finder")
+        }
+        // Not part of refresh(): that waits for the helper, which is busy
+        // during an upload.
+        .task(id: row) {
+            while !Task.isCancelled {
+                upload = row.connected ? controller.uploadStatus(row.key) : nil
+                try? await Task.sleep(for: .seconds(1))
+            }
         }
     }
 

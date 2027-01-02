@@ -57,6 +57,9 @@ final class DomainController: ObservableObject {
     /// Folders with files that were not on the device yet when their location
     /// was removed.
     @Published private(set) var keptUploads: [URL] = []
+    /// The system's upload progress for each location asked about. It is only
+    /// updated while its manager is alive.
+    private var uploads: [String: (manager: NSFileProviderManager, progress: Progress)] = [:]
 
     /// Last result of a troubleshooting action.
     @Published var message: String?
@@ -405,6 +408,7 @@ final class DomainController: ObservableObject {
         let sessions = Dictionary(attached.map { ($0.key, $0.sessionID) }, uniquingKeysWith: { a, _ in a })
         if checked {
             for key in Set(sessions.keys).union(lastSessions.keys) where sessions[key] != lastSessions[key] {
+                uploads[key] = nil   // the location may be a new one
                 try? await FP.manager(forDevice: key)?.signalEnumerator(for: .workingSet)
             }
         }
@@ -430,6 +434,7 @@ final class DomainController: ObservableObject {
                       state: addFailures[$0.key] != nil ? .finderRefused : .addingToFinder, needsEnabling: false)
         }
         rows = (inFinder + notInFinder).sorted { ($0.connected ? 0 : 1, $0.name) < ($1.connected ? 0 : 1, $1.name) }
+        uploads = uploads.filter { keys.contains($0.key) }
         checked = true
 
         if !extensionEnabledOnce, locations.contains(where: \.userEnabled) {
@@ -445,6 +450,14 @@ final class DomainController: ObservableObject {
     }
 
     func requestWindow() { windowRequests += 1 }
+
+    /// What is still to be sent to a location, or nil.
+    func uploadStatus(_ key: String) -> UploadStatus? {
+        if uploads[key] == nil, let manager = FP.manager(forDevice: key) {
+            uploads[key] = (manager, manager.globalProgress(for: .uploading))
+        }
+        return uploads[key].flatMap { UploadStatus($0.progress) }
+    }
 
     func dismissKeptUploads(_ folder: URL) {
         KeptUploads.shared.forget(folder)
@@ -488,6 +501,7 @@ final class DomainController: ObservableObject {
         let failed = await removeLocations()
         lastSessions = [:]
         addFailures = [:]
+        uploads = [:]
         await registerAgent(force: true)
         await refresh()
         message = failed.isEmpty ? "Reset done."

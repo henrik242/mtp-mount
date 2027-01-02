@@ -47,6 +47,9 @@ within a few seconds.
   as **Phone** (internal storage) and **Phone - SD Card**, for example.
   Open either location in Finder or choose **Show in Finder** beside it in
   MtpMount. Both stay connected, so you can copy files between them.
+- When you copy files to a device, Finder shows them at once, but they are sent
+  in the background. Keep the device connected until the cloud icon in Finder
+  is gone. MtpMount shows how many files have been sent.
 - You can connect several devices at once. Unplugging a device removes its
   locations until you reconnect it. MtpMount keeps files that were not sent yet
   in a folder on your Mac, and shows you where.

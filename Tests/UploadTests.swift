@@ -2,6 +2,26 @@
 import XCTest
 
 final class UploadTests: XCTestCase {
+    private func progress(files: Int?, done: Int, units: Int64) -> Progress {
+        let p = Progress(totalUnitCount: 100)
+        p.completedUnitCount = units
+        p.fileTotalCount = files
+        p.fileCompletedCount = done
+        return p
+    }
+
+    func testStatusCountsFiles() {
+        let status = UploadStatus(progress(files: 3, done: 1, units: 50))
+        XCTAssertEqual(status?.filesDone, 1)
+        XCTAssertEqual(status?.filesTotal, 3)
+        XCTAssertEqual(status?.fraction, 0.5)
+    }
+
+    func testNoStatusWhenNothingIsSent() {
+        XCTAssertNil(UploadStatus(progress(files: 3, done: 3, units: 100)))
+        XCTAssertNil(UploadStatus(progress(files: nil, done: 0, units: 0)))
+    }
+
     func testKeptFoldersAreListedUntilForgottenOrGone() throws {
         let suite = "no.synth.mtpmount.tests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -25,6 +45,10 @@ final class UploadTests: XCTestCase {
         kept.add(folder)
         try FileManager.default.removeItem(at: folder)
         XCTAssertEqual(kept.folders, [])
+    }
+
+    func testStatusStaysUntilTheLastFileIsDone() {
+        XCTAssertEqual(UploadStatus(progress(files: 3, done: 1, units: 100))?.filesDone, 1)
     }
 
     func testRemovalKeepsAndRecordsUnsentFiles() async throws {

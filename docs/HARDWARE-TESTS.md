@@ -51,7 +51,7 @@ uploads:
 - [ ] Copy a >100 MB file to and from the device: Finder shows a progress bar
 - [ ] Cancel a large copy in Finder: the transfer stops and no partial file is left on the device
 - [ ] Unplug during a download: Finder reports an error, the agent reopens after replug
-- [ ] Copy a folder of 2,000+ small files to the device: the rate stays even
+- [ ] Copy a folder of 2,000+ small files to the device: the rate stays even, and MtpMount shows "Copying to the device: n of m files" until the cloud icon is gone
 - [ ] Unplug during that copy: MtpMount says some files weren't copied, and Show in Finder selects a folder with all the files that aren't on the device. With the app closed, it opens and says so
 - [ ] Reset Locations, and Uninstall, during that copy: the files that aren't on the device are kept and shown
 - [ ] Cancel one large file during that copy: the location stays in Finder and the other files are still sent, into the right folders
